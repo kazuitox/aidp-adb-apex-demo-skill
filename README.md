@@ -73,8 +73,8 @@ Terraform は OCI Resource Manager が実行します。PC への Terraform の�
 macOS・Linux での例です。取得済みの場合はリポジトリのルートから始めます。
 
 ```sh
-git clone https://github.com/kazuitox/aidp-adb-apex-demo.git
-cd aidp-adb-apex-demo
+git clone https://github.com/kazuitox/aidp-adb-apex-demo-skill.git
+cd aidp-adb-apex-demo-skill
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
