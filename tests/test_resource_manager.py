@@ -22,8 +22,8 @@ class Lifecycle(unittest.TestCase):
                         allowed_clients=["192.0.2.1/32"], admin_secret_id="secret")
         self.env = self.root / "env.json"
         self.env.write_text(json.dumps(self.cfg))
-        self.spec = specification(ROOT / "specs/card.json")
-        self.progress = self.root / "oci/carddemo/progress.json"
+        self.spec = specification(ROOT / "specs/renewal.json")
+        self.progress = self.root / "oci/renewdemo/progress.json"
         self.enter(patch("oci.config.from_file", return_value={}))
         self.rm = self.enter(patch("oci.resource_manager.ResourceManagerClient")).return_value
         self.ai = self.enter(patch("oci.ai_data_platform.AiDataPlatformClient")).return_value
@@ -61,16 +61,16 @@ class Lifecycle(unittest.TestCase):
 
     def create(self, details, **kwargs):
         self.stack = Item(id="stack", lifecycle_state="ACTIVE", compartment_id="compartment",
-                          display_name="carddemo", freeform_tags=details.freeform_tags, variables=details.variables)
+                          display_name="renewdemo", freeform_tags=details.freeform_tags, variables=details.variables)
         attrs = dict(compartment_id="compartment", freeform_tags=details.freeform_tags,
-                     name="carddemo-demo", namespace="ns", bucket_id="bucket")
+                     name="renewdemo-demo", namespace="ns", bucket_id="bucket")
         self.tf = {
             "version": 4,
             "resources": [{"mode": "managed", "type": kind, "name": "demo",
                            "instances": [{"attributes": dict(attrs, id=key)}]} for kind, key in KINDS.items()],
             "outputs": {key: {"value": key} for key in ("bucket", "aidp", "adb", "apex_url")},
         }
-        self.tf["outputs"]["bucket"]["value"] = "carddemo-demo"
+        self.tf["outputs"]["bucket"]["value"] = "renewdemo-demo"
         self.ai.get_ai_data_platform.return_value = response(Item(id="aidp", **attrs))
         self.db.get_autonomous_database.return_value = response(Item(id="adb", **attrs))
         self.store.get_bucket.return_value = response(Item(
@@ -97,8 +97,8 @@ class Lifecycle(unittest.TestCase):
         self.events.append("DELETE OBJECT")
 
     def cli(self, action, approve=None):
-        return execute(Namespace(action=action, env=str(self.env), spec=str(ROOT / "specs/card.json"),
-                                 state=self.root, scenario="normal", approve=approve), self.spec)
+        return execute(Namespace(action=action, env=str(self.env), spec=str(ROOT / "specs/renewal.json"),
+                                 state=self.root, scenario="baseline", approve=approve), self.spec)
 
     def setup_demo(self):
         initial = self.cli("plan")["承認コード"]

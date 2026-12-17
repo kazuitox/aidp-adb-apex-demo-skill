@@ -1,34 +1,23 @@
 import sqlite3
 
-from . import card
-from .spec import snapshot
+from . import samples
+from .spec import adapter, snapshot_id
 
 
 def run(spec, scenario, root, spark):
-    version, inputs = snapshot(spec, scenario)
+    business = adapter(spec["template"])
+    model = business.module
+    version = snapshot_id(spec, scenario)
     out = root / version
     out.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for name, body in inputs.items():
-        path = out / (name + ".jsonl")
-        path.write_bytes(body)
-        paths.append(str(path))
-    spark.conf.set("spark.sql.session.timeZone", "UTC")
-    raw = card.bronze(spark, paths, str(out / "bronze"))
-    data = card.silver(spark, raw, str(out / "silver"))
-    evidence = card.gold(spark, data, spec["rule"], str(out / "gold")).collect()
-    with sqlite3.connect(root / "preview.db") as db:
-        db.execute(
-            "create table if not exists evidence(alert_id,txn_id primary key,card_id,event_sec,amount_yen)"
-        )
+    base = str(out)
+    raw = samples.bronze(spark, samples.datasets(business.files), base)
+    data = samples.silver(spark, raw, model.transform, scenario, base)
+    evidence = samples.gold(spark, data, model.condition(spec["rule"][model.KEY]), base)
+    with sqlite3.connect(root / (spec["template"] + ".db")) as db:
+        db.execute("create table if not exists evidence(alert_id,entity_name,detail_id primary key,reason,metric_value)")
         db.execute("delete from evidence")
-        db.executemany("insert into evidence values(?,?,?,?,?)", [tuple(r) for r in evidence])
-        counts = db.execute("select count(distinct alert_id), count(*) from evidence").fetchone()
-    return {
-        "target": "local-spark-sqlite",
-        "scenario": scenario,
-        "snapshot": version,
-        "alerts": counts[0],
-        "evidence": counts[1],
-        "transactions": sorted(r.txn_id for r in evidence),
-    }
+        db.executemany("insert into evidence values(?,?,?,?,?)", [tuple(r) for r in evidence.collect()])
+        rows = db.execute("select alert_id, detail_id, metric_value from evidence order by alert_id").fetchall()
+        report = business.report(spec, scenario, rows)
+    return dict(report, target="local-spark-sqlite", scenario=scenario, snapshot=version)

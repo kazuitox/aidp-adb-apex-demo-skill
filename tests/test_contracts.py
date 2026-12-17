@@ -9,25 +9,29 @@ from change_rule import amend
 from pipeline.cloud import checked_plan, execute
 from pipeline.environment import Unconfirmed, alloy_ready
 from pipeline.notebook import render
-from pipeline.spec import ROOT, datasets, snapshot, specification
-from scenarios.card_velocity import expected_counts
+from pipeline.spec import ROOT, adapter, snapshot_id, specification
+from pipeline import samples
 
 
 class Contracts(unittest.TestCase):
     def setUp(self):
-        self.spec = specification(ROOT / "specs/card.json")
+        self.spec = specification(ROOT / "specs/renewal.json")
 
     def test_conversation_edit_preserves_input(self):
-        new = amend(self.spec, "5分を4分にして")
-        self.assertEqual(datasets(self.spec, "burst"), datasets(new, "burst"))
-        self.assertEqual(expected_counts(new, "burst"), (0, 0))
-        self.assertNotEqual(snapshot(new, "burst")[0], snapshot(self.spec, "burst")[0])
-        self.assertEqual(amend(self.spec, "７件に変更")["rule"]["min_transactions"], 7)
-        for text in ("8分を4分にして", "もっと厳しく", "0分にして"):
+        new = amend(self.spec, "120日を90日にして")
+        self.assertEqual(new["expected"]["baseline"], {"acct_011": 1950000})
+        self.assertNotEqual(snapshot_id(new, "baseline"), snapshot_id(self.spec, "baseline"))
+        for text in ("80日を40日にして", "もっと厳しく", "366日にして"):
             with self.assertRaises(ValueError):
                 amend(self.spec, text)
 
-    def test_discovery_without_card_or_compartment(self):
+    def test_integrity_check(self):
+        with patch("urllib.request.urlopen") as fetch:
+            fetch.return_value.__enter__.return_value.read.return_value = b"invalid"
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                samples.datasets(adapter("renewal").files)
+
+    def test_discovery_without_template_or_compartment(self):
         from interview import discovery, save_brief
 
         with tempfile.TemporaryDirectory() as directory:
@@ -57,7 +61,7 @@ class Contracts(unittest.TestCase):
             unused_password="secret-marker",
             **self.spec,
         )
-        nb = render(cfg, "abc", "normal")
+        nb = render(cfg, "abc", "baseline")
         self.assertNotIn("secret-marker", json.dumps(nb))
         for cell in nb["cells"]:
             if cell["cell_type"] == "code":
@@ -66,19 +70,35 @@ class Contracts(unittest.TestCase):
 
     def test_cloud_generation_is_deferred(self):
         from pipeline.spec import snapshot_id
-        from scenarios import card_velocity
+        business = adapter("renewal")
 
         cfg = dict(bucket="demo", namespace="sample", dsn="tls", credential_name="loader", credential_key="key")
-        with patch.object(card_velocity, "datasets", side_effect=AssertionError("PC で原本を生成")):
-            version = snapshot_id(self.spec, "burst")
-            self.assertNotEqual(version, snapshot_id(self.spec, "normal"))
-            nb = card_velocity.render(cfg, version, "burst", self.spec)
+        with patch("urllib.request.urlopen", side_effect=AssertionError("PC で原本を取得")):
+            version = snapshot_id(self.spec, "updated")
+            self.assertNotEqual(version, snapshot_id(self.spec, "baseline"))
+            nb = business.render(cfg, version, "updated", self.spec)
         code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
         self.assertIn("originals = datasets(", code)
         self.assertIn('.write.format("jdbc")', code)
-        self.assertNotIn("TEST-BURST-0000", code)
+        self.assertIn("raw.githubusercontent.com/oracle-samples/", code)
         self.assertNotIn("copy_data", code.lower())
         self.assertNotIn("/transfer", code)
+
+    def test_app_variants(self):
+        import shutil
+        from pipeline.oracle import customize
+
+        for app in ("app", "app-26.1"):
+            for name in ("renewal", "maintenance"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp) / app
+                    shutil.copytree(ROOT / app, root)
+                    model = adapter(name).module
+                    customize(root, model)
+                    page = (root / "pages/p00001-home.apx").read_text()
+                    for item in (model.TITLE, model.METRIC, "demo_evidence", "demo_alerts", "P1_ALERT_ID"):
+                        self.assertIn(item, page)
+                    self.assertNotIn("ARR（USD）/ 供給先数", page)
 
     def test_publish_transaction(self):
         from pipeline.publish import publish
@@ -165,10 +185,10 @@ class Contracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             args = Namespace(
                 action="plan",
-                scenario="normal",
+                scenario="baseline",
                 state=Path(tmp),
                 env=str(ROOT / "env/oci.json"),
-                spec=str(ROOT / "specs/card.json"),
+                spec=str(ROOT / "specs/renewal.json"),
             )
             cfg = json.loads(Path(args.env).read_text())
             args.env = str(Path(tmp) / "env.json")

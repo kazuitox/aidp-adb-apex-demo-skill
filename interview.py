@@ -45,7 +45,7 @@ def save_brief(memo, destination, facts):
     spec = read(ROOT / business.EXAMPLE)
     for key in ("audience", "observation", "decision", "showcase", "assumptions", "rule"):
         spec[key] = facts[key]
-    for key in ("fixture", "design", "subject", "screen", "raw_data", "processing"):
+    for key in ("design", "subject", "screen", "raw_data", "processing"):
         if key in facts:
             spec[key] = facts[key]
     spec["source"] = {

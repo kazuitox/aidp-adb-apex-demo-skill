@@ -2,7 +2,7 @@
   "platform": "oci",
   "profile": "DEFAULT",
   "region": "ap-tokyo-1",
-  "demo_id": "carddemo",
+  "demo_id": "renewdemo",
   "compartment_id": "",
   "namespace": "",
   "admin_secret_id": "",
@@ -11,7 +11,7 @@
   "object_endpoint": "https://objectstorage.ap-tokyo-1.oraclecloud.com",
   "shape": "intel.generic",
   "spark_version": "3.5.0",
-  "credential_name": "card_demo_loader",
+  "credential_name": "aidp_demo_loader",
   "credential_key": "password",
   "loader_secret_id": "",
   "viewer_secret_id": ""

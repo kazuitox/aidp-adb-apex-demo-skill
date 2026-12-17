@@ -2,6 +2,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 from .spec import ROOT
 
@@ -11,7 +12,7 @@ def scalar(cursor, sql, **kwargs):
     return cursor.fetchone()[0]
 
 
-def sqlcl(script):
+def sqlcl(script, cwd=ROOT):
     exe = os.environ.get("SQLCL_BIN") or shutil.which("sql") or shutil.which("sqlcl")
     if not exe:
         raise RuntimeError("SQLcl がありません。SQLCL_BIN に対応版の実行ファイルを指定してください")
@@ -21,7 +22,8 @@ def sqlcl(script):
         "whenever sqlerror exit failure rollback\n" + script + "\nexit\n",
         text=True,
         capture_output=True,
-        cwd=ROOT,
+        cwd=cwd,
+        env=dict(os.environ, LANG="en_US.UTF-8"),
     )
     if result.returncode or re.search(r"(?m)^\s*(?:ORA-|SP2-|Error |Unknown Command)", result.stdout):
         # 接続行は秘密を含む可能性があるため、出力をそのまま保存しない。
@@ -42,14 +44,14 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         release = ".".join(version.split(".")[:2])
         if release not in ("26.1", "26.2"):
             raise RuntimeError(f"対象 APEX {version} 用のエクスポートが必要です。対応版は 26.1 / 26.2")
-        if not scalar(c, "select count(*) from dba_users where username='CARD_DEMO'"):
-            c.execute('create user CARD_DEMO identified by "' + loader_pass + '" quota 100M on data')
-        c.execute("grant create session, create table, create procedure to CARD_DEMO")
-        if not scalar(c, "select count(*) from apex_workspaces where workspace='CARD_DEMO'"):
+        if not scalar(c, "select count(*) from dba_users where username='AIDP_DEMO'"):
+            c.execute('create user AIDP_DEMO identified by "' + loader_pass + '" quota 100M on data')
+        c.execute("grant create session, create table, create procedure to AIDP_DEMO")
+        if not scalar(c, "select count(*) from apex_workspaces where workspace='AIDP_DEMO'"):
             c.execute(
-                "begin apex_instance_admin.add_workspace(p_workspace=>'CARD_DEMO',p_primary_schema=>'CARD_DEMO'); end;"
+                "begin apex_instance_admin.add_workspace(p_workspace=>'AIDP_DEMO',p_primary_schema=>'AIDP_DEMO'); end;"
             )
-        wid = scalar(c, "select workspace_id from apex_workspaces where workspace='CARD_DEMO'")
+        wid = scalar(c, "select workspace_id from apex_workspaces where workspace='AIDP_DEMO'")
         c.callproc("apex_util.set_security_group_id", [wid])
         if (
             scalar(
@@ -61,11 +63,11 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         ):
             c.execute(
                 "begin apex_util.create_user(p_user_name=>'DEMO_VIEWER',p_web_password=>:pw,"
-                "p_default_schema=>'CARD_DEMO',p_change_password_on_first_use=>'N'); end;",
+                "p_default_schema=>'AIDP_DEMO',p_change_password_on_first_use=>'N'); end;",
                 pw=viewer_pass,
             )
         admin.commit()
-    with oracledb.connect(user="CARD_DEMO", password=loader_pass, dsn=dsn) as conn:
+    with oracledb.connect(user="AIDP_DEMO", password=loader_pass, dsn=dsn) as conn:
         c = conn.cursor()
         for ddl in re.split(r"(?m)^/\s*$", (ROOT / "db/schema.sql").read_text()):
             ddl = ddl.strip()
@@ -83,17 +85,39 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
 
 
 def deploy(cfg, loader_pass, release, wid):
+    app = "app" if release == "26.2" else "app-26.1"
+    from .spec import adapter
+
+    with tempfile.TemporaryDirectory(prefix="aidp-apex-") as work:
+        source = shutil.copytree(ROOT / app, os.path.join(work, app))
+        customize(source, adapter(cfg["template"]).module)
+        return import_app(cfg, loader_pass, wid, app, work)
+
+
+def customize(source, model):
+    from pathlib import Path
+
+    renewal = model.KEY == "days_to_renewal"
+    for path in Path(source).rglob("*.apx"):
+        text = path.read_text(encoding="utf-8")
+        text = text.replace("業務フォロー管理", model.TITLE)
+        text = text.replace("顧客・担当者 / 設備・地域", "顧客・担当者" if renewal else "設備・地域")
+        text = text.replace("ARR（USD）/ 供給先数", "ARR（USD）" if renewal else "供給先数")
+        text = text.replace("指標合計", model.METRIC)
+        path.write_text(text, encoding="utf-8")
+
+
+def import_app(cfg, loader_pass, wid, app, work):
     import oracledb
 
-    app = "app" if release == "26.2" else "app-26.1"
-    if "Validation successful" not in sqlcl("apex validate -input " + app):
+    if "Validation successful" not in sqlcl("apex validate -input " + app, work):
         raise RuntimeError(
             f"SQLcl が {app} を検証できません。SQLcl の apex validate 対応を確認してください"
         )
-    with oracledb.connect(user="CARD_DEMO", password=loader_pass, dsn=cfg["dsn"]) as conn:
+    with oracledb.connect(user="AIDP_DEMO", password=loader_pass, dsn=cfg["dsn"]) as conn:
         c = conn.cursor()
         c.execute(
-            "select application_id from apex_applications where workspace='CARD_DEMO' and alias='CARD-DEMO'"
+            "select application_id from apex_applications where workspace='AIDP_DEMO' and alias='AIDP-DEMO'"
         )
         row = c.fetchone()
         if not row:
@@ -103,8 +127,8 @@ def deploy(cfg, loader_pass, release, wid):
             row[0] if row else scalar(c, "select apex_application_install.get_application_id from dual")
         )
         sqlcl(
-            f'connect CARD_DEMO/"{loader_pass}"@{cfg["dsn"]}\n'
-            f"apex import -input {app} -workspaceid {int(wid)} -schema CARD_DEMO -id {int(app_id)} -alias CARD-DEMO"
+            f'connect AIDP_DEMO/"{loader_pass}"@{cfg["dsn"]}\n'
+            f"apex import -input {app} -workspaceid {int(wid)} -schema AIDP_DEMO -id {int(app_id)} -alias AIDP-DEMO", work
         )
         if (
             scalar(

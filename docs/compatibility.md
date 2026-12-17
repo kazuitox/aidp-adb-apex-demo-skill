@@ -7,7 +7,7 @@
 |resource_manager|専用 Stack、Terraform 1.5.x、保存した Plan からの Apply、state 読取。SDK 模擬試験のみ|対応版・Provider 8.29.0・権限・ZIP と Plan JSON の形式|提供元の対応版を確認し、変更した構成を再検証|
 |cleanup|対象の照合、事前整理、Destroy と削除確認。実機未検証|AIDP の管理データ削除、空バケット、Destroy 後の state、削除済み表示|残存対象とログを確認し、確認できるまでスタックを保持|
 |infra|Oracle provider 8.29.0 で AIDP・ADB・Bucket の定義を validate|対象リージョンの提供サービス、Realm、サービス制限、見積もり、Terraform provider|提供元のプロビジョニング API に合わせて基盤アダプターを追加。既存リソースを今回の state に自動で取り込まない|
-|storage|AIDP の生成セルで実行ごとに原本を保存|ネームスペース、サービスの HTTPS エンドポイント、計算環境の読書き|提供元が認める外部ボリューム経由で同じ原本を読む|
+|storage|2026-12-17 固定 CSV の取得・ハッシュ検証はローカル成功。AIDP 実機未確認|raw.githubusercontent.com への HTTPS、ネームスペース、サービスの HTTPS エンドポイント、計算環境の読書き|提供元が認める外部ボリューム経由で同じ原本を読む|
 |workbench|20260430 REST の Notebook、Cluster、Job/JobRun。Spark 3.5.8 で加工を実行|実 API バージョン、ワークスペース、Shape、ライブラリ、Credential Store|API が実際に非対応なら生成した ipynb を Workbench にインポートし、同じ対象で Job Run と DB 受領記録を確認する|
 |transfer|2026-12-17 公開仕様確認。AIDP から ADB に Spark JDBC で直接書き込み。Oracle 実機未検証|ドライバー・ワーカーの JDBC ライブラリ、TLS、Credential Store、型変換と再実行|提供元が認める JDBC ドライバーと接続経路を確認。未対応なら公開を保留し、PC 中継は行わない|
 |apex|SQLcl 26.3.1 で APEXlang 26.1 / 26.2 の両方を validate|APEX 実版、SQLcl、ORDS の URL、利用者 からのログイン|別バージョン用の正式なアプリ export を作成し、対象対応の SQLcl で検証・インポート|

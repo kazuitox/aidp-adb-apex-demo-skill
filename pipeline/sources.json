@@ -1,0 +1,29 @@
+{
+  "commit": "3e05111de5b24dea58b2edd252d0c72f9f24e7f7",
+  "files": {
+    "renewal_risk_accounts": [
+      "ai/agent-hub/agent-samples/weekly-business-review/sample_data/renewal_risk_accounts.csv",
+      "ed81d75f218bb9edb834ddd71b188ce879b5d51ba26dbabbf4ab3f94a3f596e3"
+    ],
+    "product_usage_by_account": [
+      "ai/agent-hub/agent-samples/weekly-business-review/sample_data/product_usage_by_account.csv",
+      "cb6f754118142c65045a3e8b46b0e07e5ea776907d4442af63081f062f697108"
+    ],
+    "support_health_by_account": [
+      "ai/agent-hub/agent-samples/weekly-business-review/sample_data/support_health_by_account.csv",
+      "1c8a57be91810704967d16ffdf0b8163fb4a1b9b68279de87d4a18453d51ef05"
+    ],
+    "assets": [
+      "ai/agent-flows/visual-flow/utility-operator/data/Database_Tables/assets.csv",
+      "1202c2c70d725c23e5eeec0e8341bb0c780d4c51aa886f5a0bd9d7d9c2a551aa"
+    ],
+    "inspections": [
+      "ai/agent-flows/visual-flow/utility-operator/data/Database_Tables/inspections.csv",
+      "3f7b7dff5f31894693bac4200b566377dec24d746fbfef6b47a809982e3a6477"
+    ],
+    "work_orders": [
+      "ai/agent-flows/visual-flow/utility-operator/data/Database_Tables/work_orders.csv",
+      "7f26e2c995ab365fd386ab7f0e30ff6a8d5bfbb1b3f4553d07c60b7ae2cbed22"
+    ]
+  }
+}

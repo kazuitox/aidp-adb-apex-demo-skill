@@ -13,14 +13,14 @@ class Acceptance(unittest.TestCase):
         from change_rule import amend
         from interview import save_brief
 
-        sample = specification(ROOT / "specs/card.json")
+        sample = specification(ROOT / "specs/renewal.json")
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary) / "customer.json"
             # 利用者 との対話で抽出された事実を渡して、配備 CLI と同じ検証器で読み戻す。
             save_brief(
-                ROOT / "examples/customer-memo.md",
+                ROOT / "examples/renewal.md",
                 target,
-                dict(sample, confirmed=["判断、検知条件、架空データ"], open_questions=[]),
+                dict(sample, confirmed=["判断、検知条件、公開データ"], open_questions=[]),
             )
             spec = specification(target)
         self.assertEqual(spec["rule"], sample["rule"])
@@ -34,15 +34,22 @@ class Acceptance(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                normal, burst, replay = [
-                    run(spec, phase, root, spark) for phase in ("normal", "burst", "burst")
-                ]
-                self.assertEqual((normal["alerts"], normal["evidence"]), (0, 0))
-                self.assertEqual((burst["alerts"], burst["evidence"]), (1, 6))
-                self.assertEqual(burst["transactions"], [f"TEST-BURST-{i:04}" for i in range(6)])
-                self.assertEqual(burst, replay)
-                changed = amend(spec, "5分を4分にして")
-                self.assertEqual(run(changed, "burst", root, spark)["alerts"], 0)
+                for name, initial, updated, edit, changed in [
+                    ("renewal", 2, 1, "120日を90日にして", 1),
+                    ("maintenance", 4, 3, "供給先が1,000以上の設備だけに絞って", 2),
+                ]:
+                    spec = specification(ROOT / f"specs/{name}.json")
+                    first, second, replay = [
+                        run(spec, phase, root, spark) for phase in ("baseline", "updated", "updated")
+                    ]
+                    self.assertEqual(first["alerts"], initial)
+                    self.assertEqual(second["alerts"], updated)
+                    self.assertEqual(second, replay)
+                    self.assertEqual(run(amend(spec, edit), "baseline", root, spark)["alerts"], changed)
+                    if name == "renewal":
+                        self.assertEqual((first["total"], second["total"]), (3750000, 1950000))
+                    else:
+                        self.assertEqual(set(first["details"]) - set(second["details"]), {"A0006"})
         finally:
             spark.stop()
 
@@ -66,25 +73,29 @@ class Acceptance(unittest.TestCase):
             stmt = db.createStatement()
             stmt.execute(
                 "create table DEMO_STAGE (BATCH_ID varchar(32) not null, KIND varchar(1) not null,"
-                " ALERT_ID varchar(100), TXN_ID varchar(100), CARD_ID varchar(80),"
-                " EVENT_SEC bigint, AMOUNT_YEN bigint, TXN_COUNT bigint)"
+                " ALERT_ID varchar(100), DETAIL_ID varchar(100), ENTITY_NAME varchar(80),"
+                " REASON varchar(500), METRIC_VALUE bigint, DETAIL_COUNT bigint)"
             )
             stmt.close()
             db.close()
-            spec = specification(ROOT / "specs/card.json")
+            spec = specification(ROOT / "specs/renewal.json")
             with tempfile.TemporaryDirectory() as directory:
-                for scenario, expected in [("normal", (0, 0)), ("burst", (1, 6))]:
-                    nb = preview(spec, scenario, Path(directory))
+                for scenario, expected in [("baseline", (2, 2)), ("updated", (0, 0)), ("maintenance", (3, 3))]:
+                    if scenario == "updated":
+                        spec["rule"]["days_to_renewal"] = 30
+                    if scenario == "maintenance":
+                        spec = specification(ROOT / "specs/maintenance.json")
+                    nb = preview(spec, "baseline" if scenario == "baseline" else "updated", Path(directory))
                     self.assertFalse(list(Path(directory).glob("*.jsonl")))
                     scope = {"spark": spark}
                     for cell in json.loads(Path(nb["notebook"]).read_text())["cells"]:
                         if cell["cell_type"] == "code":
                             exec("".join(cell["source"]), scope)
-                    self.assertEqual(scope["raw"].count(), 16 + expected[1])
+                    self.assertEqual(len(scope["raw"]), 3)
                     counts = scope["stage_gold"](spark, scope["base"] + "/gold", scenario, options)
                     self.assertEqual(counts, expected)
                     rows = spark.read.jdbc(url, "DEMO_STAGE").filter("BATCH_ID = '" + scenario + "'")
                     actual = {r.KIND: r["count"] for r in rows.groupBy("KIND").count().collect()}
-                    self.assertEqual(actual, {"P": 1, **({"A": 1, "E": 6} if expected[0] else {})})
+                    self.assertEqual(actual, {"P": 1, **({"A": expected[0], "E": expected[1]} if expected[0] else {})})
         finally:
             spark.stop()

@@ -15,17 +15,17 @@
 |利用者|OCI CLI プロファイル|API キー方式の指定プロファイルを選ぶ。対象を限定し `oci db autonomous-database list --compartment-id "$COMPARTMENT_OCID" --profile DEFAULT --limit 1` で疎通を確認。list の成功は create 権限の証明にはならない|
 |環境管理者|Resource Manager|対象コンパートメントのスタック・ジョブの作成、参照、削除、構成・Plan・state の取得、各サービスの対象リソース作成・参照・削除を許可。state に機密情報が含まれ得るためアクセスを制限|
 |環境管理者|専用コンパートメント、サービス上限|対象に限定して 利用者 に AIDP・ADB・バケット作成・参照、許可する Vault secret の読取を付与。AIDP で workspace、cluster、notebook、job を使えるようにする|
-|環境管理者|Oracle Vault|対象 ADB の ADMIN、解析スキーマ CARD_DEMO、閲覧用 DEMO_VIEWER の3つの独立した強いパスワードを Vault に準備し、Secret OCID を渡す。ADB サービスが ADMIN secret を使えるようにする。テンプレートには値を記入しない|
+|環境管理者|Oracle Vault|対象 ADB の ADMIN、解析スキーマ AIDP_DEMO、閲覧用 DEMO_VIEWER の3つの独立した強いパスワードを Vault に準備し、Secret OCID を渡す。ADB サービスが ADMIN secret を使えるようにする。テンプレートには値を記入しない|
 |ネットワーク管理者|接続経路|利用者 端末→AIDP/Storage/Vault/ORDS は HTTPS、利用者 端末および AIDP Compute→ADB は接続記述子内の TCPS ポート。両方の許可済み出口 CIDR を指定。専用出口がない環境では workspace のプライベート接続、DNS、ルーティングを先に設計する。全アドレス許可には広げない|
 |環境管理者|専用バケット|AIDP の実行主体に原本・各層の読書きと必要な一覧・削除権限を付与。ADB にバケット読取権限を付ける工程はない|
-|実行者|AIDP Compute|ドライバーとワーカーで Oracle JDBC Thin を利用できること、ADB の SERVER / LOW 接続先を名前解決して TLS 接続できることを確認。Credential Store に CARD_DEMO の資格情報を登録|
+|実行者|AIDP Compute|ドライバーから raw.githubusercontent.com:443 への名前解決と HTTPS を確認。失敗時は Job Run の直接取込セルのログを確認し、経路または固定版の整合性を解決後に再実行。ドライバーとワーカーで Oracle JDBC Thin を利用できること、ADB の SERVER / LOW 接続先を名前解決して TLS 接続できることを確認。Credential Store に AIDP_DEMO の資格情報を登録|
 |実行者|片付け|AIDP の実行停止と各資産の削除、バケット内オブジェクト・PAR・未完了アップロードの一覧、デモファイルの削除、ADB・AIDP・バケットの一覧参照権限を確認|
 
 ## 公開と再実行
 
-`run` は仕様と生成コードを含む Notebook を送信します。AIDP が実行ごとに `runs/<UUID>/raw/` に原本を作り、同じ配下に Bronze、Silver、Gold を保存します。JDBC の書き込みは1パーティション、1バッチ最大1,000行です。転送用ファイルは作りません。
+`run` は固定した取得先・SHA-256 と処理コードを含む Notebook を送信します。AIDP が実行ごとに `runs/<UUID>/raw/` に公開 CSV の原本を保存し、同じ配下に Bronze、Silver、Gold を保存します。JDBC の書き込みは1パーティション、1バッチ最大1,000行です。転送用ファイルは作りません。
 
-Spark は集計（A）、明細（E）、確認行（P）を実行固有のバッチ ID で DEMO_STAGE に追加します。DEMO_PUBLISH は P が1件であること、集計・明細の件数と金額を確認し、実テーブルと受領記録をまとめて更新します。0件への更新も同じ手順です。失敗バッチは公開されず、再実行には新しい ID を使います。デモごとに同時実行を避けてください。
+Spark は集計（A）、明細（E）、確認行（P）を実行固有のバッチ ID で DEMO_STAGE に追加します。DEMO_PUBLISH は P が1件であること、集計・明細の件数と指標を確認し、実テーブルと受領記録をまとめて更新します。0件への更新も同じ手順です。失敗バッチは公開されず、再実行には新しい ID を使います。デモごとに同時実行を避けてください。
 
 旧ローカル Terraform 環境の操作には元のコードと state を使います。新規スタックには別の `demo_id` を使ってください。既存の IAM 設定や権限は自動削除しません。JDBC 失敗時は Job Runs の該当セル、ドライバー、許可 CIDR、資格情報、テーブル定義を確認します。PC へのデータ退避は行いません。
 
@@ -36,7 +36,7 @@ CLI は進捗をリポジトリ外に保存します。例として専用 AIDP �
 > ⚠ 手動操作が必要です。構築を一時停止しています
 > 完了済み工程　接続、スキーマ
 > 操作対象　今回の AIDP → Authorization and Access → Credential Store
-> 手順　Secret Token を作成し、環境設定の credential_name と credential_key を使う。値にはデモ専用 CARD_DEMO の Vault パスワードを設定し、ジョブを実行する利用者に利用権限を付ける。
+> 手順　Secret Token を作成し、環境設定の credential_name と credential_key を使う。値にはデモ専用 AIDP_DEMO の Vault パスワードを設定し、ジョブを実行する利用者に利用権限を付ける。
 > 再開方法　表示された `python demo.py resume ...` を実行する。資格情報の存在を照会し、Notebook 内の実接続と確認行の書き込みで値と権限を検証する。
 
 Terraform が途中で失敗した場合は同じ state から再度 plan を作り、差分を確認した上で apply します。Notebook のポーリングが中断された場合は、既存の Job Run ID を使って再開します。公開に失敗しても、直前の ADB のアラートと根拠は同じ世代を参照します。ステージングに残った失敗バッチは本番表示に含まれません。

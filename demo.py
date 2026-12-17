@@ -15,9 +15,9 @@ def main():
         choices=["spec", "local", "notebook", "doctor", "plan", "apply", "run", "resume", "status", "destroy-plan", "destroy"],
     )
     parser.add_argument("--approve", help="利用者が承認した plan または destroy-plan の承認コード")
-    parser.add_argument("--spec", default=str(ROOT / "specs/card.json"))
+    parser.add_argument("--spec", default=str(ROOT / "specs/renewal.json"))
     parser.add_argument("--env", default=str(ROOT / "env/oci.json"))
-    parser.add_argument("--scenario", default="normal")
+    parser.add_argument("--scenario", default="baseline")
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/state/aidp-demo")
     args = parser.parse_args()
     os.umask(0o077)
@@ -28,7 +28,7 @@ def main():
     if args.action == "spec":
         result = spec
     elif args.action == "notebook":
-        result = business.preview(spec, args.scenario, args.state.resolve() / "preview" / args.scenario)
+        result = business.preview(spec, args.scenario, args.state.resolve() / "preview" / spec["template"] / args.scenario)
     elif args.action == "doctor":
         from pipeline.preflight import inspect
         from pipeline.spec import read

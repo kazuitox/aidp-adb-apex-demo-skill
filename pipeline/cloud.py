@@ -39,11 +39,11 @@ GUIDE = {
     "基盤計画": "Resource Manager のスタック・ジョブ権限、Terraform と OCI Provider の対応版、リージョンを確認してください。",
     "基盤作成": "Resource Manager のジョブと実リソースを照合してください。失敗時は plan を再生成し差分を確認後に apply します。",
     "接続": "利用者 端末から ADB の TLS ポート、AIDP API と Vault の HTTPS へ到達できるか確認してください。Vault の3つの Secret Bundle の読取権限も確認してください。",
-    "スキーマ": "ADB の ADMIN 権限、CARD_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
+    "スキーマ": "ADB の ADMIN 権限、AIDP_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
     "計算環境": "Workbench で既定ワークスペースの利用権限、Compute の作成権限・Shape・サービス制限を確認してください。",
-    "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は CARD_DEMO の Vault シークレットと同じものです。実行ユーザーに利用権限を付与してください。",
-    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
-    "画面": "SQLCL_BIN を対応版に設定し、対象 ADB の CARD_DEMO ワークスペース、アプリの配備権限を確認してください。",
+    "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は AIDP_DEMO の Vault シークレットと同じものです。実行ユーザーに利用権限を付与してください。",
+    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。直接取込は raw.githubusercontent.com:443 への通信と SHA-256 を確認します。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
+    "画面": "SQLCL_BIN を対応版に設定し、対象 ADB の AIDP_DEMO ワークスペース、アプリの配備権限を確認してください。",
     "説明資料": "検証画像と進捗フォルダの書き込み権限を確認してください。",
     "画面検証": "DEMO_VIEWER の Vault 資格情報、利用者 の HTTPS 接続経路と Chromium を確認してください。python -m playwright install chromium でブラウザーを準備した後、resume を実行します。",
     "照合": "対象 DB の DEMO_RECEIPT とアプリの解析スキーマを確認してください。受領した snapshot と入力が一致する必要があります。",
@@ -178,6 +178,8 @@ def clients(cfg):
 
 def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     business = adapter(spec["template"])
+    if state.setdefault("demo_template", spec["template"]) != spec["template"]:
+        raise ValueError("別の題材には固有の demo_id と専用スタックを使ってください")
 
     require(
         cfg,
@@ -268,7 +270,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         "screen": f"{base}/ords/f?p={app_id}:1",
         **observations,
         "showcase": spec["showcase"],
-        "verified": "ADB 件数・取引ID・APEX メタデータ照合済み。画面表示は未確認",
+        "verified": "ADB 件数・根拠ID・APEX メタデータ照合済み。画面表示は未確認",
     }
     stage("画面検証")
 

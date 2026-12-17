@@ -1,6 +1,7 @@
 import inspect
 
-from . import card, publish
+from . import samples, publish
+from .spec import adapter
 
 
 def publish_source():
@@ -9,8 +10,11 @@ def publish_source():
 
 def render(cfg, version, scenario):
     cells = []
-    fixture = {k: cfg["fixture"][k] for k in ("normal_cards", "burst_count", "spacing_seconds")}
-    rule = {k: cfg["rule"][k] for k in ("window_minutes", "min_transactions")}
+    business = adapter(cfg["template"])
+    business.validate(cfg)
+    model = business.module
+    n = cfg["rule"][model.KEY]
+    period, inputs, join, rule, focus = model.explain(scenario, n)
 
     def cell(kind, body):
         content = {
@@ -25,61 +29,28 @@ def render(cfg, version, scenario):
 
     prefix = f"oci://{cfg['bucket']}@{cfg['namespace']}/"
     run_prefix = cfg.get("run_prefix", "preview")
+    cell("markdown", f"# {model.TITLE} ｜ {period}\n{cfg['showcase']}\n\n{focus}")
+    cell("code", "spark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
+         f"snapshot_id = {version!r}\nbase = {prefix!r} + 'runs/' + {run_prefix!r}")
+    cell("markdown", "## Oracle 公式 CSV の直接取込\n"
+         f"{inputs}を Oracle GitHub の固定版から HTTPS で取得し、SHA-256 を検証します。"
+         "ファイル名とバイト数を確認してください。")
+    cell("code", inspect.getsource(samples.datasets)
+         + f"\noriginals = datasets({business.files!r})\n"
+         + "for name, body in originals.items(): print(name, len(body))")
+    cell("markdown", "## Bronze\n専用バケットの raw に原文を保存し、各 CSV を文字列のまま Parquet に変換します。先頭2行で列を確認します。")
+    cell("code", inspect.getsource(samples.bronze)
+         + "\nraw = bronze(spark, originals, base)\nfor frame in raw.values(): frame.show(2)")
+    cell("markdown", f"## Silver\n重複行を除去し、{join}。数値型と対象 ID を確認します。{period}。")
+    cell("code", inspect.getsource(model.transform) + "\n" + inspect.getsource(samples.silver)
+         + f"\ndata = silver(spark, raw, transform, {scenario!r}, base)\ndata.show(truncate=False)")
+    cell("markdown", f"## Gold\n{rule}。対象別に集計し、{model.METRIC}と根拠明細を確認します。")
+    cell("code", inspect.getsource(samples.gold)
+         + f"\nev = gold(spark, data, {model.condition(n)!r}, base)\n"
+         + "spark.read.parquet(base + '/gold/alerts').show()\nev.show(truncate=False)")
     cell(
         "markdown",
-        "# カード決済の調査候補を見つける\n"
-        + cfg["showcase"]
-        + "\n\n同じカードの %d 分以内の取引が %d 件以上なら調査候補です。時刻は UTC、金額は円です。"
-        % (cfg["rule"]["window_minutes"], cfg["rule"]["min_transactions"]),
-    )
-    cell(
-        "code",
-        "spark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
-        f"snapshot_id = {version!r}\n"
-        f"base = {prefix!r} + 'runs/' + {run_prefix!r}\nrule = {rule!r}",
-    )
-    cell(
-        "markdown",
-        "## 合成データの生成\n仕様の件数と間隔から架空の決済を生成し、実行ごとに原本を保存します。"
-        "normal は通常分、burst は通常分と追加分です。出力名と行数を確認します。",
-    )
-    cell(
-        "code",
-        inspect.getsource(card.datasets)
-        + f"\noriginals = datasets({{'fixture': {fixture!r}}}, {scenario!r})\n"
-        + "inputs = []\n"
-        "for name, body in originals.items():\n"
-        "    path = base + '/raw/' + name\n"
-        "    lines = body.decode('utf-8').splitlines()\n"
-        "    spark.createDataFrame(lines, 'string').coalesce(1).write.text(path)\n"
-        "    inputs.append(path)\n"
-        "    print(name, len(lines), '件')",
-    )
-    for title, desc, func, action in [
-        (
-            "Bronze",
-            "取引の原文と入力ファイル名を Parquet に保存します。先頭の行で原本を確認します。",
-            card.bronze,
-            "raw = bronze(spark, inputs, base + '/bronze')\nraw.show(2, truncate=False)",
-        ),
-        (
-            "Silver",
-            "日時と金額の型を揃え、同一取引を取り除きます。カード ID と取引件数を確認します。",
-            card.silver,
-            "data = silver(spark, raw, base + '/silver')\ndata.groupBy('card_id').count().show()",
-        ),
-        (
-            "Gold",
-            "期間内の取引を数え、重なる検知を統合します。集計と根拠明細を別々に保存し、件数を照合します。",
-            card.gold,
-            "ev = gold(spark, data, rule, base + '/gold')\nspark.read.parquet(base + '/gold/alerts').show()\nev.orderBy('event_sec').show()",
-        ),
-    ]:
-        cell("markdown", "## " + title + "\n" + desc)
-        cell("code", inspect.getsource(func) + "\n" + action)
-    cell(
-        "markdown",
-        "## ADB に公開する\nGold の集計・明細と確認用1行を Spark JDBC で DEMO_STAGE に直接書き込みます。ADB が件数と金額を検証し、実テーブルを更新します。最後の件数を APEX と照合してください。",
+        "## ADB に公開する\nGold の集計・明細と確認用1行を Spark JDBC で DEMO_STAGE に直接書き込みます。ADB が件数と指標を検証し、実テーブルを更新します。最後の件数を APEX と照合してください。",
     )
     safe = {k: cfg[k] for k in ("dsn", "credential_name", "credential_key")}
     cell(
@@ -116,8 +87,7 @@ def preview(spec, scenario, directory):
         "from pyspark.sql import SparkSession\nimport tempfile\n"
         "spark = SparkSession.builder.master('local[2]').appName('AIDP demo').getOrCreate()\n"
         "spark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
-        "base = tempfile.mkdtemp(prefix='card-demo-')\n"
-        f"rule = {spec['rule']!r}\n"
+        "base = tempfile.mkdtemp(prefix='aidp-demo-')\n"
     )
     nb["cells"][1]["source"] = start.splitlines(True)
     nb["cells"][-2]["source"] = [
@@ -127,6 +97,6 @@ def preview(spec, scenario, directory):
     nb["cells"][-1]["source"] = publish_source().splitlines(True)
     import json
 
-    dest = directory / "card.ipynb"
+    dest = directory / (spec["template"] + ".ipynb")
     dest.write_text(json.dumps(nb, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return {"notebook": str(dest), "環境": "ローカル説明用", "snapshot": version}

@@ -1,0 +1,26 @@
+{
+  "audience": "営業・カスタマーサクセス担当者",
+  "observation": "更新期限、利用増減率、未解決エスカレーションと年間経常収益",
+  "decision": "今週優先してフォローする顧客を選ぶ",
+  "showcase": "翌週に Account B が対象から外れ、Account H が残る",
+  "template": "renewal",
+  "rule": {
+    "days_to_renewal": 120
+  },
+  "assumptions": [
+    "利用増減率が負で未解決エスカレーション2件以上の顧客を期限で絞る",
+    "各週のデータだけで判定し、翌週の欠落を改善とみなさない"
+  ],
+  "expected": {
+    "baseline": {
+      "acct_002": 1800000,
+      "acct_011": 1950000
+    },
+    "updated": {
+      "acct_011": 1950000
+    },
+    "replay": {
+      "acct_011": 1950000
+    }
+  }
+}

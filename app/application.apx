@@ -1,8 +1,8 @@
-app CARD-DEMO (
-    name: カード決済モニター
+app AIDP-DEMO (
+    name: 業務フォロー管理
     logo {
         type: text
-        text: カード決済モニター
+        text: 業務フォロー管理
     }
     navigation {
         homeUrl: {
@@ -48,7 +48,7 @@ app CARD-DEMO (
 
     substitution APP_NAME (
         value {
-            staticValue: カード決済モニター
+            staticValue: 業務フォロー管理
         }
     )
 

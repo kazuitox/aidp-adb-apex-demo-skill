@@ -8,37 +8,39 @@ Codex でこのフォルダを開き、`$aidp-demo` に続けて、どんなデ�
 
 > `$aidp-demo` 在庫補充のデモを作りたいです。店長が APEX の画面で欠品しそうな商品を確認し、今日どの商品を補充するか決められるようにしたいです。
 
-練習には、実装済みのカード決済デモを使えます。[カード決済の要件例](examples/customer-memo.md) · [ヒアリングの進め方](START.md)
+## 練習用デモを選ぶ
+
+**標準は[契約更新リスク管理](examples/renewal.md)** です。「`$aidp-demo` 標準の練習を始めて」と伝えてください。別の題材は「`$aidp-demo` [設備保全](examples/maintenance.md)の練習を始めて」で選べます。[ヒアリングの進め方](START.md)に沿って条件を相談できます。
+
+|題材と実行仕様|初回 `baseline`|変化後 `updated`|自然言語で変更する例|
+|---|---|---|---|
+|[契約更新](specs/renewal.json)|7月27日週の Account B・H、対象 ARR 375万 USD|8月3日週の Account H、195万 USD|「120日を90日にして」で初回が1社に|
+|[設備保全](specs/maintenance.json)|作業指示がない4設備|A0006 に練習用の指示を1件追加し3設備|「供給先が1,000以上の設備だけに絞って」で初回が2設備に|
 
 ## APEX 画面を新規作成・変更する
 
-画面を新しく作るときや既存画面を変更するときは、Oracle の APEX Skill を追加で使います。デモの相談や、同梱のカード決済アプリをそのまま配備する場合は、APEX Skill の導入は不要です。
+画面を新しく作るときや既存画面を変更するときは、Oracle の APEX Skill を追加で使います。デモの相談や、同梱の練習用アプリをそのまま配備する場合は、APEX Skill の導入は不要です。
 
 1. APEX Skill が未導入の場合は、Codex に「`$skill-installer` で https://github.com/oracle/skills/tree/main/apex の `apex` フォルダ一式を、この Codex 環境にインストールしてください」と依頼します。バージョン選択や検証・配備の手順も含まれるため、サブフォルダごと導入します。
 2. Codex で `$apex` が利用できることを確認し、`$aidp-demo` に作りたい画面を伝えます。Codex が配備先の APEX バージョンを確認し、対応する APEXlang の手順を使います。配備先が未定なら、編集中のアプリの `.apex/apexlang.json` にある `mmdVersion` を開発時の基準にします。
 
 同梱ソースは APEX 26.2 用が [app/](app/)、26.1 用が [app-26.1/](app-26.1/) です。導入した Skill の構成は Oracle の公開リポジトリで確認できます。[Oracle APEX Skill](https://github.com/oracle/skills/tree/main/apex)
 
-## カード決済デモの処理の流れ
+## Oracle 公式サンプルを AIDP から直接取り込む
 
-**AIDP でテストデータを生成し、Gold を Spark JDBC で ADB に直接書き込みます。** クラウド実行では PC に原本や Gold を中継しません。PC は構築、ジョブの開始・監視、APEX の配備と画面確認を担当します。
+`run` では AIDP Notebook のドライバーが [oracle-aidp-samples](https://github.com/oracle-samples/oracle-aidp-samples) から題材ごとに3つの CSV を HTTPS で取得します。[固定コミットと SHA-256](pipeline/sources.json) を検証し、失敗時は公開を停止します。PC での中継や手動アップロードはありません。
 
-```text
-AIDP Notebook   合成データ生成 → Bronze → Silver → Gold
-                    └── 原本と各層を Object Storage に保存
-                                                  ↓ Spark JDBC
-ADB             DEMO_STAGE → DEMO_PUBLISH → 集計・明細テーブル → APEX
-```
+- [Weekly Business Review](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-hub/agent-samples/weekly-business-review/sample_data) の契約更新、利用状況、サポート情報（各15行）を顧客と週で結合します。対象週に更新まで120日以内、利用増減率が負、未解決エスカレーション2件以上をすべて満たす顧客を抽出します。既存のリスク評価とは別の練習用判定です。2週分を毎回読み、指定週だけを公開します。欠落した顧客は改善と判定しません。
+- [Utility Operator](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-flows/visual-flow/utility-operator/data/Database_Tables) の設備25件、点検60件、作業指示40件を使います。最新点検に不具合があり、完了済みも含め作業指示が一度もない設備を供給先数順に示します。追加の指示は Silver でのみ生成します。供給先数の合計は延べ数です。
 
+|処理|実行内容|
+|---|---|
+|取込・Bronze|専用バケットの `runs/<実行ID>/raw/` に CSV の原文を保存し、Bronze に文字列のまま Parquet で保存|
+|Silver|重複行を除去し、型を統一して対象週または最新点検を照合|
+|Gold|判定ルールで絞り、対象別の指標と根拠を Parquet で保存|
+|ADB・APEX|Spark JDBC で DEMO_STAGE に書き込み、件数と指標を照合。集計・根拠・受領記録を一括で置換し、APEX から実テーブルを参照|
 
-|段階|処理と保存先|確認できるもの|
-|---|---|---|
-|原本|AIDP 内で仕様から JSON Lines を再生成し、専用バケットの runs/実行ID/raw/ に保存|架空の取引 ID、カード ID、UTC 時刻、円建て金額|
-|Bronze → Silver|AIDP Spark が原文・出所を保存し、日時とカード ID を正規化。完全重複は除去、矛盾した同一 ID はエラー|カード別件数、入力ファイル|
-|Gold|同じカードの時間窓を走査し、根拠が重なる窓を統合。集計と明細を Parquet に保存|アラート、件数、合計金額、構成取引|
-|ADB → APEX|Gold と確認用1行を JDBC で DEMO_STAGE に追加。ADB が件数・金額を確認し、集計・明細・受領記録を1トランザクションで入替|APEX の件数、調査候補と根拠。ログイン後の表示と ADB を照合|
-
-ADB 用のバケット読取ポリシーや動的グループは不要です。AIDP には専用バケットの読書きと、ドライバー・ワーカーから ADB への TLS 接続が必要です。0件のときも確認用の行で接続と書き込みを検証します。失敗時に PC 経由の転送に切り替える処理はありません。
+AIDP のドライバーから `raw.githubusercontent.com:443` への DNS・HTTPS、バケットの読書き、ドライバーとワーカーから ADB への JDBC/TLS が必要です。ADB にバケット読取権限を付ける必要はありません。
 
 ## ローカルで検知条件を確かめる
 
@@ -48,16 +50,21 @@ Python 3.9～3.11、Spark 3.5 用 JDK 17 を用意し、リポジトリのルー
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python demo.py notebook --scenario burst
-python demo.py local --scenario normal
-python demo.py local --scenario burst
-python demo.py local --scenario burst
-python change_rule.py specs/card.json /tmp/card-four-min.json '5分を4分にして'
-python demo.py local --scenario burst --spec /tmp/card-four-min.json
+python demo.py notebook
+python demo.py local
+python demo.py local --scenario updated
+python demo.py local --scenario updated
+python change_rule.py specs/renewal.json /tmp/renew90.json '120日を90日にして'
+python demo.py local --spec /tmp/renew90.json
+
+python demo.py local --spec specs/maintenance.json
+python demo.py local --spec specs/maintenance.json --scenario updated
+python change_rule.py specs/maintenance.json /tmp/equipment1000.json '供給先が1,000以上の設備だけに絞って'
+python demo.py local --spec /tmp/equipment1000.json
 python -m unittest discover -s tests -v
 ```
 
-固定仕様では通常の16取引で0件、5分ちょうどにまたがる6取引の追加で1件・6明細、再実行でも1件・6明細です。入力を固定した4分ルールでは0件です。各回の JSON に期待値と突き合わせる取引 ID が出ます。受入用の変更後仕様は新しいパスに保存してください。
+`local`、説明用 Notebook の実行、Spark テストではローカル環境から同じ公開 CSV に HTTPS 接続します。クラウドへの転送は行いません。変更仕様は新しいファイルに保存します。
 
 ## OCI に構築する
 
@@ -91,17 +98,19 @@ python demo.py apply --env env/oci.local.json --approve PLAN_CODE
 ### デモを実行する
 
 ```sh
-python demo.py run --env env/oci.local.json --scenario normal
-python demo.py run --env env/oci.local.json --scenario burst
-python demo.py run --env env/oci.local.json --scenario burst
-python demo.py run --env env/oci.local.json --scenario burst --spec /tmp/card-four-min.json
+python demo.py run --env env/oci.local.json --scenario baseline
+python demo.py run --env env/oci.local.json --scenario updated
+python demo.py run --env env/oci.local.json --scenario updated
+python demo.py run --env env/oci.local.json --scenario baseline --spec /tmp/renew90.json
 ```
+
+設備保全では専用の別環境設定と固有の `demo_id` を用意し、各コマンドで `--spec specs/maintenance.json` を指定します。再開時は中断時と同じ仕様を使います。
 
 ジョブ送信後は AIDP が ADB 公開まで実行します。端末を切断した場合は `resume` でジョブの結果確認と APEX 配備・検証を続けます。
 
 初回は AIDP の専用インスタンス・既定ワークスペースの作成後に Credential Store を確認します。登録が必要な場合は CLI が対象名と再開方法を表示します。`resume` は接続先と実リソースを再確認し、中断時の仕様・シナリオで続けます。`status` は保存状態を表示します。
 
-実行結果は既定で `~/.local/state/aidp-demo/<環境>/<demo_id>/` に保存します。各回の `result-*.json` に画面 URL、ログイン名、期待値、実測値、根拠の件数、画面画像の場所が入ります。画面では DEMO_VIEWER でログインし、「アラート件数」「調査候補」「根拠となる取引」を順に見せます。調査候補のアラート ID をクリックすると、そのアラートの根拠取引に絞り込めます。
+実行結果は既定で `~/.local/state/aidp-demo/<環境>/<demo_id>/` に保存します。各回の `result-*.json` に画面 URL、ログイン名、期待値、実測値、根拠の件数、画面画像の場所が入ります。DEMO_VIEWER でログインし、要確認件数、指標合計、対象一覧、対象 ID を選んだときの判定根拠を確認します。
 
 ## デモの説明用 HTML スライド
 
@@ -109,10 +118,10 @@ python demo.py run --env env/oci.local.json --scenario burst --spec /tmp/card-fo
 
 1. **デモシナリオ**で、誰が何を判断するかと今回の件数を紹介します。
 2. **環境構成図**で、リージョン、計算環境、ストレージ、ADB、APEX と JDBC の接続経路を示します。
-3. **データの流れ**で、合成した取引を原本から Gold、ADB、画面まで追います。
+3. **データの流れ**で、公開 CSV のデータを原本から Gold、ADB、画面まで追います。
 4. **APEX の実画面**で、検証時のスクリーンショットと操作の順番を示します。
 
-左右キーまたは画面下のメニューでページを移動できます。「印刷」で全ページを PDF に保存できます。`python demo.py local --scenario burst` はローカル検証の結果から `local/<snapshot>/slides.html` を作成し、最後のページには画面例を表示します。
+左右キーまたは画面下のメニューでページを移動できます。「印刷」で全ページを PDF に保存できます。`python demo.py local --scenario updated` はローカル検証の結果から `local/<snapshot>/slides.html` を作成し、最後のページには画面例を表示します。
 
 ## デモ終了後に環境を削除する
 

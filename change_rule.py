@@ -12,28 +12,24 @@ from pipeline.spec import specification
 
 def amend(spec, request):
     text = unicodedata.normalize("NFKC", request).strip()
-    match = re.fullmatch(
-        r"(?:検知(?:条件|時間|件数)(?:を|は)?)?\s*(?:(\d+)\s*(分|件)(?:から|を))?\s*"
-        r"(\d+)\s*(分|件)(?:以内|以上)?(?:に(?:して(?:ください)?|変更(?:して)?|する)?)?[。.!！]?",
-        text,
-    )
+    from pipeline.spec import adapter
+    business = adapter(spec["template"])
+    key = business.module.KEY
+    digits = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
+    if key == "days_to_renewal":
+        pattern = rf"(?:契約)?(?:更新まで)?(?:({digits})日(?:から|を))?({digits})日(?:以内)?"
+    else:
+        pattern = rf"供給先(?:数)?(?:が|を)?(?:({digits})(?:件)?(?:から|を))?({digits})(?:件)?(?:以上)?(?:の設備)?"
+    match = re.fullmatch(pattern + r"(?:だけに絞って|に(?:変更)?(?:して(?:ください)?)?)?[。.!]?", text.replace(" ", ""))
     if not match:
-        raise ValueError("変更する条件を確認してください。例「5分を4分にして」「7件に変更」")
-    before, unit_before, after, unit = match.groups()
-    key = {"分": "window_minutes", "件": "min_transactions"}[unit]
-    if before and (unit_before != unit or int(before) != spec["rule"][key]):
-        raise ValueError("元の値または単位が現在の仕様と一致しません")
+        raise ValueError("例「120日を90日にして」「供給先が1,000以上の設備だけに絞って」")
+    before, after = match.groups()
+    if before and int(before.replace(",", "")) != spec["rule"][key]:
+        raise ValueError("元の値が現在の仕様と一致しません")
+    after = int(after.replace(",", ""))
     new = copy.deepcopy(spec)
-    new["rule"][key] = int(after)
-    maximum, minimum = (1440, 1) if unit == "分" else (1000, 2)
-    if not minimum <= int(after) <= maximum:
-        raise ValueError("対応範囲外の条件です")
-    from scenarios.card_velocity import expected_counts
-
-    new["expected"] = {
-        phase: list(expected_counts(new, "normal" if phase == "normal" else "burst"))
-        for phase in ("normal", "burst", "replay")
-    }
+    new["rule"][key] = after
+    new["expected"] = business.expectations(new)
     new.setdefault("changes", []).append(
         {"request": request, "field": key, "before": spec["rule"][key], "after": int(after)}
     )

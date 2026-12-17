@@ -2,7 +2,7 @@ list navigation-menu (
     name: Navigation Menu
 
     entry home (
-        label: 決済モニター
+        label: 業務フォロー管理
         icon {
             imageIconCssClasses: fa-home
         }

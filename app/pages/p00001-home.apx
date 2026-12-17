@@ -1,20 +1,20 @@
 page 1 (
-    name: 決済モニター
+    name: 業務フォロー管理
     alias: HOME
-    title: カード決済モニター
+    title: 業務フォロー管理
     appearance {
         pageTemplate: @/standard
     }
 
     region metric (
-        name: アラート件数
+        name: 要確認件数
         type: classicReport
         source {
             location: localDatabase
             type: sqlQuery
             sqlQuery:
                 ```sql
-                select count(*) as alert_count from demo_alerts
+                select count(*) as alert_count, coalesce(sum(total_value), 0) as metric_sum from demo_alerts
                 ```
         }
         layout {
@@ -31,29 +31,39 @@ page 1 (
             numberOfRows: 50
         }
         messages {
-            whenNoDataFound: 該当する取引はありません
+            whenNoDataFound: 該当する対象はありません
         }
         column ALERT_COUNT (
             reportColumnQueryId: 1
             derivedColumn: N
             heading {
-                heading: 調査候補（件）
+                heading: 要確認対象（件）
             }
             layout {
                 sequence: 1
             }
         )
+        column METRIC_SUM (
+            reportColumnQueryId: 2
+            derivedColumn: N
+            heading {
+                heading: 指標合計
+            }
+            layout {
+                sequence: 2
+            }
+        )
     )
 
     region alerts (
-        name: 調査候補
+        name: 要確認対象
         type: classicReport
         source {
             location: localDatabase
             type: sqlQuery
             sqlQuery:
                 ```sql
-                select alert_id, card_id, txn_count, total_yen from demo_alerts order by alert_id
+                select alert_id, entity_name, detail_count, total_value from demo_alerts order by total_value desc, alert_id
                 ```
         }
         layout {
@@ -70,7 +80,7 @@ page 1 (
             numberOfRows: 50
         }
         messages {
-            whenNoDataFound: 該当する取引はありません
+            whenNoDataFound: 該当する対象はありません
         }
         column ALERT_ID (
             type: link
@@ -87,23 +97,23 @@ page 1 (
             reportColumnQueryId: 1
             derivedColumn: N
             heading {
-                heading: アラートID
+                heading: 対象ID
             }
             layout {
                 sequence: 1
             }
         )
-        column CARD_ID (
+        column ENTITY_NAME (
             reportColumnQueryId: 2
             derivedColumn: N
             heading {
-                heading: カード
+                heading: 顧客・担当者 / 設備・地域
             }
             layout {
                 sequence: 2
             }
         )
-        column TXN_COUNT (
+        column DETAIL_COUNT (
             reportColumnQueryId: 3
             derivedColumn: N
             heading {
@@ -113,11 +123,11 @@ page 1 (
                 sequence: 3
             }
         )
-        column TOTAL_YEN (
+        column TOTAL_VALUE (
             reportColumnQueryId: 4
             derivedColumn: N
             heading {
-                heading: 合計金額（円）
+                heading: ARR（USD）/ 供給先数
             }
             layout {
                 sequence: 4
@@ -129,14 +139,14 @@ page 1 (
         advanced {
             htmlDomId: demo-evidence
         }
-        name: 根拠となる取引
+        name: 判定根拠
         type: classicReport
         source {
             location: localDatabase
             type: sqlQuery
             sqlQuery:
                 ```sql
-                select alert_id, txn_id, to_char(date '1970-01-01' + event_sec / 86400, 'YYYY-MM-DD HH24:MI:SS') as event_utc, amount_yen from demo_evidence where :P1_ALERT_ID is null or alert_id = :P1_ALERT_ID order by alert_id, event_sec, txn_id
+                select alert_id, detail_id, reason, metric_value from demo_evidence where :P1_ALERT_ID is null or alert_id = :P1_ALERT_ID order by alert_id, reason, detail_id
                 ```
         }
         layout {
@@ -153,43 +163,43 @@ page 1 (
             numberOfRows: 50
         }
         messages {
-            whenNoDataFound: 該当する取引はありません
+            whenNoDataFound: 該当する対象はありません
         }
         column ALERT_ID (
             reportColumnQueryId: 1
             derivedColumn: N
             heading {
-                heading: アラートID
+                heading: 対象ID
             }
             layout {
                 sequence: 1
             }
         )
-        column TXN_ID (
+        column DETAIL_ID (
             reportColumnQueryId: 2
             derivedColumn: N
             heading {
-                heading: 取引ID
+                heading: 根拠ID
             }
             layout {
                 sequence: 2
             }
         )
-        column EVENT_UTC (
+        column REASON (
             reportColumnQueryId: 3
             derivedColumn: N
             heading {
-                heading: 決済時刻（UTC）
+                heading: 判定理由
             }
             layout {
                 sequence: 3
             }
         )
-        column AMOUNT_YEN (
+        column METRIC_VALUE (
             reportColumnQueryId: 4
             derivedColumn: N
             heading {
-                heading: 金額（円）
+                heading: ARR（USD）/ 供給先数
             }
             layout {
                 sequence: 4

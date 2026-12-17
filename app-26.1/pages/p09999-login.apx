@@ -1,7 +1,7 @@
 page 9999 (
     name: Login Page
     alias: LOGIN
-    title: カード決済モニター
+    title: 業務フォロー管理
     appearance {
         pageTemplate: @/login
         templateOptions: #DEFAULT#
@@ -16,7 +16,7 @@ page 9999 (
     }
 
     region example-0 (
-        name: カード決済モニター
+        name: 業務フォロー管理
         type: staticContent
         layout {
             sequence: 10
