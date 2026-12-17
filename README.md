@@ -1,84 +1,157 @@
 # AIDP・ADB・APEX デモ構築
 
-このキットは、AIDP でデータを加工し、ADB に結果を保存して、APEX の画面で見せるデモを作るためのものです。
+Codex に作りたいデモの要件を伝え、データの加工から業務画面の構築までを進めるための Skill です。Oracle AI Data Platform（AIDP）でデータを加工し、Autonomous Database（ADB）に保存した結果を Oracle APEX で確認します。
 
-## デモの相談を始める
+**初めての方は、OCI の作成先が未定でも練習を始められます。** このリポジトリを Codex で開き、チャットに次の一文を貼り付けてください。
 
-Codex でこのフォルダを開き、`$aidp-demo` に続けて、どんなデモを作りたいかを伝えてください。**誰が、何を見て、何を判断するか**が分かると、必要なデータや画面を一緒に決められます。分かっていることをチャットに書くか、ヒアリングメモを添付してください。OCI の作成先が未定でも、相談とローカル検証を進められます。
+```text
+$aidp-demo 標準の練習を始めてください。契約更新の要件例をもとに、デモの内容を相談したいです。
+```
 
-> `$aidp-demo` 在庫補充のデモを作りたいです。店長が APEX の画面で欠品しそうな商品を確認し、今日どの商品を補充するか決められるようにしたいです。
+[練習用デモ](#練習用デモを選ぶ) ・ [自分の要件で相談](#デモの相談を始める) ・ [PC の準備](#pc-に用意するもの) ・ [IAM 権限](#oci-の-iam-アカウントと権限) ・ [構築](#oci-に構築する) ・ [成果物](#デモの説明用-html-スライド) ・ [削除](#デモ終了後に環境を削除する)
+
+## どんな環境ができるか
+
+![練習用デモの構成。AIDP が Oracle GitHub から CSV を取得し、Object Storage に各層を保存。Gold を JDBC で ADB の実テーブルへ送り、APEX が参照する。](docs/images/architecture.svg)
+
+練習用のデータは **AIDP が Oracle 公式 GitHub から直接取得**します。PC は構築の指示、APEX の配備、画面の確認に使います。CSV や Gold の転送に PC を経由しません。
+
+| 新規作成するもの | 現在の構成案 |
+| --- | --- |
+| Resource Manager | 1デモにつき専用スタック1件。Terraform で以下の基盤を管理 |
+| AIDP | 既定ワークスペース、Spark ドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）、Notebook、ジョブ |
+| Object Storage | 非公開バケット1個。原本と Bronze・Silver・Gold を保存 |
+| ADB・APEX | 2 ECPU、20 GB、自動拡張なし。解析スキーマ、実テーブル、APEX ワークスペースとアプリ |
+
+実際の仕様と課金範囲は対象リージョンの提供条件と作成計画で確認します。[データ加工の詳細](#oracle-公式サンプルを-aidp-から直接取り込む)
 
 ## 練習用デモを選ぶ
 
-**標準は[契約更新リスク管理](examples/renewal.md)** です。「`$aidp-demo` 標準の練習を始めて」と伝えてください。別の題材は「`$aidp-demo` [設備保全](examples/maintenance.md)の練習を始めて」で選べます。[ヒアリングの進め方](START.md)に沿って条件を相談できます。
+| | 契約更新リスク管理（標準） | 設備保全 |
+| --- | --- | --- |
+| 誰が何を決めるか | 営業担当者が今週連絡する顧客を選ぶ | 保全担当者が作業指示のない設備の確認順を決める |
+| 初回 | 7月27日週は Account B・H の2社。年間経常収益（ARR）は計375万米ドル | 最新点検で不具合があり、作業指示のない4設備 |
+| データを変えた後 | 8月3日週は Account H の1社。ARR は195万米ドル | A0006 に練習用の指示を追加すると3設備 |
+| 初回の条件を変える例 | 「120日を90日にして」で1社に | 「供給先が1,000以上の設備だけに絞って」で2設備に |
+| 関連ファイル | [要件例](examples/renewal.md)・[実行仕様](specs/renewal.json) | [要件例](examples/maintenance.md)・[実行仕様](specs/maintenance.json) |
 
-|題材と実行仕様|初回 `baseline`|変化後 `updated`|自然言語で変更する例|
-|---|---|---|---|
-|[契約更新](specs/renewal.json)|7月27日週の Account B・H、対象 ARR 375万 USD|8月3日週の Account H、195万 USD|「120日を90日にして」で初回が1社に|
-|[設備保全](specs/maintenance.json)|作業指示がない4設備|A0006 に練習用の指示を1件追加し3設備|「供給先が1,000以上の設備だけに絞って」で初回が2設備に|
+設備保全を試す場合は、次の一文で始めます。
 
-## APEX 画面を新規作成・変更する
+```text
+$aidp-demo 設備保全の練習を始めてください。
+```
 
-画面を新しく作るときや既存画面を変更するときは、Oracle の APEX Skill を追加で使います。デモの相談や、同梱の練習用アプリをそのまま配備する場合は、APEX Skill の導入は不要です。
+## デモの相談を始める
 
-1. APEX Skill が未導入の場合は、Codex に「`$skill-installer` で https://github.com/oracle/skills/tree/main/apex の `apex` フォルダ一式を、この Codex 環境にインストールしてください」と依頼します。バージョン選択や検証・配備の手順も含まれるため、サブフォルダごと導入します。
-2. Codex で `$apex` が利用できることを確認し、`$aidp-demo` に作りたい画面を伝えます。Codex が配備先の APEX バージョンを確認し、対応する APEXlang の手順を使います。配備先が未定なら、編集中のアプリの `.apex/apexlang.json` にある `mmdVersion` を開発時の基準にします。
+チャットに直接書くか、要件をまとめたメモを添付してください。**誰が、何を見て、何を判断するか**を伝えると、Codex が必要なデータ、加工方法、画面で見せる変化を提案します。
 
-同梱ソースは APEX 26.2 用が [app/](app/)、26.1 用が [app-26.1/](app-26.1/) です。導入した Skill の構成は Oracle の公開リポジトリで確認できます。[Oracle APEX Skill](https://github.com/oracle/skills/tree/main/apex)
+```text
+$aidp-demo 営業担当者が今週連絡すべき顧客を選ぶデモを作りたいです。
+契約更新が近い顧客の利用状況と問い合わせ状況を、同じ画面で確認したいです。
+```
 
-## Oracle 公式サンプルを AIDP から直接取り込む
+実装済みの題材は上の2つです。別の業務を選ぶ場合は、[ヒアリングの進め方](START.md)に沿って要件を整理し、必要な処理や画面を追加します。
 
-`run` では AIDP Notebook のドライバーが [oracle-aidp-samples](https://github.com/oracle-samples/oracle-aidp-samples) から題材ごとに3つの CSV を HTTPS で取得します。[固定コミットと SHA-256](pipeline/sources.json) を検証し、失敗時は公開を停止します。PC での中継や手動アップロードはありません。
+## PC に用意するもの
 
-- [Weekly Business Review](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-hub/agent-samples/weekly-business-review/sample_data) の契約更新、利用状況、サポート情報（各15行）を顧客と週で結合します。対象週に更新まで120日以内、利用増減率が負、未解決エスカレーション2件以上をすべて満たす顧客を抽出します。既存のリスク評価とは別の練習用判定です。2週分を毎回読み、指定週だけを公開します。欠落した顧客は改善と判定しません。
-- [Utility Operator](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-flows/visual-flow/utility-operator/data/Database_Tables) の設備25件、点検60件、作業指示40件を使います。最新点検に不具合があり、完了済みも含め作業指示が一度もない設備を供給先数順に示します。追加の指示は Silver でのみ生成します。供給先数の合計は延べ数です。
+**相談だけなら、Codex でこのリポジトリを開けば始められます。** OCI に構築する場合は次の準備も必要です。
 
-|処理|実行内容|
-|---|---|
-|取込・Bronze|専用バケットの `runs/<実行ID>/raw/` に CSV の原文を保存し、Bronze に文字列のまま Parquet で保存|
-|Silver|重複行を除去し、型を統一して対象週または最新点検を照合|
-|Gold|判定ルールで絞り、対象別の指標と根拠を Parquet で保存|
-|ADB・APEX|Spark JDBC で DEMO_STAGE に書き込み、件数と指標を照合。集計・根拠・受領記録を一括で置換し、APEX から実テーブルを参照|
+| ツール・設定 | 用途と準備 |
+| --- | --- |
+| Codex と Git | リポジトリを取得し、ルートフォルダを Codex で開く。同梱の [`$aidp-demo`](.agents/skills/aidp-demo/SKILL.md) を使う |
+| Python 3.9〜3.11 | 構築用スクリプト、OCI Python SDK、Oracle DB ドライバーなどを [requirements.txt](requirements.txt) から導入 |
+| OCI API 署名キーとプロファイル | **必須**。IAM ユーザーに公開鍵を登録し、PC の `~/.oci/config` でプロファイル（例 `DEFAULT`）と秘密鍵の場所を指定 |
+| OCI CLI | **推奨**。`oci setup config` で初期設定、`oci --version` で導入確認。構築処理は Python SDK が同じ設定を読み込むため、設定済みなら CLI 本体は省略可能 |
+| SQLcl と対応する Java 実行環境 | APEX の検証・配備に使用。対象版の `apex validate` と `apex import` に対応する SQLcl を用意 |
+| Playwright と Chromium | APEX にログインし、表示の照合とスクリーンショットの取得に使用 |
 
-AIDP のドライバーから `raw.githubusercontent.com:443` への DNS・HTTPS、バケットの読書き、ドライバーとワーカーから ADB への JDBC/TLS が必要です。ADB にバケット読取権限を付ける必要はありません。
+Terraform は OCI Resource Manager が実行します。PC への Terraform の導入は不要です。画面を新規作成・変更する場合は [Oracle の APEX Skill](#apex-画面を新規作成変更する) も用意します。
 
-## ローカルで検知条件を確かめる
+<details>
+<summary>PC のセットアップと認証設定を確認する</summary>
 
-Python 3.9～3.11、Spark 3.5 用 JDK 17 を用意し、リポジトリのルートで実行します。検証時は Python 3.9.6、Spark 3.5.8、JDK 21 を使用しました。ローカルでは Spark と Parquet は実処理、公開先は SQLite です。
+macOS・Linux での例です。取得済みの場合はリポジトリのルートから始めます。
 
 ```sh
+git clone https://github.com/kazuitox/aidp-adb-apex-demo.git
+cd aidp-adb-apex-demo
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python demo.py notebook
-python demo.py local
-python demo.py local --scenario updated
-python demo.py local --scenario updated
-python change_rule.py specs/renewal.json /tmp/renew90.json '120日を90日にして'
-python demo.py local --spec /tmp/renew90.json
-
-python demo.py local --spec specs/maintenance.json
-python demo.py local --spec specs/maintenance.json --scenario updated
-python change_rule.py specs/maintenance.json /tmp/equipment1000.json '供給先が1,000以上の設備だけに絞って'
-python demo.py local --spec /tmp/equipment1000.json
-python -m unittest discover -s tests -v
+python -m playwright install chromium
 ```
 
-`local`、説明用 Notebook の実行、Spark テストではローカル環境から同じ公開 CSV に HTTPS 接続します。クラウドへの転送は行いません。変更仕様は新しいファイルに保存します。
+SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別の場所にある場合は `SQLCL_BIN` に実行ファイルの絶対パスを設定します。
+
+[Oracle の API 署名キー設定](https://docs.oracle.com/en-us/iaas/Content/Identity/access/to_get_the_config_file_snippet_for_an_API_signing_key.htm)に従い、`user`、`tenancy`、`fingerprint`、`key_file`、`region` を確認します。秘密鍵やパスワードをチャットやリポジトリに貼り付けないでください。
+
+</details>
+
+## OCI の IAM アカウントと権限
+
+**推奨は、デモ専用コンパートメントに操作範囲を限定した IAM グループに所属するユーザーです。** API 署名キーを使用でき、環境の作成から削除までを担当できるようにします。テナンシ全体の管理者権限を利用者に付与する必要はありません。
+
+### 利用者のグループに必要な操作
+
+管理者に次の表を渡してください。権限名は現行処理をカバーする設定例です。`manage` は広い権限を含むため、共有環境では対象と許可操作をさらに絞ってください。
+
+| 対象と Oracle 公式資料 | IAM の設定例 | 用途 |
+| --- | --- | --- |
+| [Resource Manager](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/resourcemanagerpolicyreference.htm) | `manage orm-stacks`、`manage orm-jobs` | スタックの作成・削除、Plan・Apply・Destroy の実行、構成・Plan・state の取得 |
+| [AIDP](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/iam-policies-oracle-ai-data-platform.html) | `manage ai-data-platforms` | インスタンスの作成・参照・削除 |
+| [ADB](https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/autonomous-database-iam-policies.html) | `manage autonomous-databases` | データベースの作成・接続情報の取得・削除 |
+| [Object Storage](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) | `manage buckets`、オブジェクトの `OBJECT_INSPECT`・`OBJECT_DELETE` | バケットの作成・削除、事前認証リクエストや未完了アップロードの確認、デモファイルの一覧・削除 |
+| [Vault](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/keypolicyreference.htm) | `read secret-bundles` | 指定した3件のパスワードを実行時に取得。保管先で `target.secret.id` により対象を限定 |
+
+**Terraform の state と Vault のシークレットには機密情報が含まれ得ます。** 閲覧だけの参加者には、構築者の IAM 権限や秘密鍵を共有せず、APEX の閲覧用アカウントを使います。
+
+### 管理者と確認すること
+
+| 担当 | 準備するもの |
+| --- | --- |
+| OCI 管理者 | リージョン、コンパートメント OCID、Object Storage の namespace、サービス上限。[AIDP サービス用ポリシー](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/iam-policies-oracle-ai-data-platform.html)を利用者の権限とは別に設定 |
+| AIDP 管理者 | 実行者に Workbench のワークスペース、計算環境、Notebook、ジョブの操作と Credential Store の利用を許可。AIDP の実行主体に専用バケットの一覧・読書き・必要な削除を許可 |
+| Vault 管理者 | ADB の `ADMIN`、解析スキーマ `AIDP_DEMO`、閲覧者 `DEMO_VIEWER` の別々のパスワードを用意。利用者にシークレット OCID を渡し、ADB サービスに ADMIN 用シークレットの利用を許可 |
+| ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、AIDP から GitHub へ HTTPS、PC と AIDP から ADB へ TLS。両方の出口 CIDR を確認して接続元を限定 |
+
+[管理者向けの事前準備と接続経路](docs/operations.md#作成前に揃えるもの)も確認してください。上記の IAM・Vault・ネットワーク設定は専用スタックの作成対象に含まれません。
 
 ## OCI に構築する
 
-1. [運用手順](docs/operations.md) の権限と経路を確認します。`env/oci.json` を非公開の環境ファイルにコピーし、利用者と確認したリージョン・コンパートメントの OCID、namespace、許可 CIDR、Vault secret の OCID を記入します。リージョンを変えたら両サービスの endpoint も合わせます。
-2. **1デモにつき Resource Manager の専用スタックを1件**作ります。新規デモは固有の `demo_id`（小文字英字で始まる英小文字・数字4〜12文字）を使います。AIDP、ADB、非公開バケットを新規作成し、同じデモの再実行時には同じ環境を使います。既存資産の利用を指定された場合は先に対象を確認します。CLI は既存スタックを自動で取り込みません。
-3. PC に OCI API キーのプロファイル、Python 環境、SQLcl、Chromium を準備します。`SQLCL_BIN` で SQLcl の場所を指定できます。`python -m playwright install chromium` でブラウザーを準備します。Terraform の実行と state の管理は Resource Manager、AIDP と APEX の設定は PC の Python と SQLcl が担当します。
+![構築と削除の5段階。要件確認後にスタック作成と基盤構築を別々に承認し、デモを確認。終了時に削除対象を承認する。](docs/images/lifecycle.svg)
+
+```text
+$aidp-demo 契約更新リスク管理を OCI に構築したいです。
+作成先と必要なリソース、スペック、課金範囲を先に見せてください。
+```
+
+**OCI・OCI Alloy の実機検証は未完了です。** [検証記録](docs/verification.md)と[環境別の確認台帳](docs/compatibility.md)を確認してください。デモごとに固有の `demo_id`（英小文字で始まる英小文字・数字4〜12文字）を使います。
 
 ### 作成を承認する
+
+**1デモにつき Resource Manager の専用スタックを1件**使います。承認は次の2段階です。
+
+| 段階 | 利用者が確認すること | 承認後の処理 |
+| --- | --- | --- |
+| 1. スタック作成 | リージョン、コンパートメント、デモ名 | 専用スタックを作成し、Terraform Plan を取得 |
+| 2. 基盤構築 | リソース名、最小構成の仕様、課金範囲、計算環境、APEX | 承認した計画で基盤を作成し、デモを実行 |
+
+原則として AIDP、ADB、非公開バケットを新規作成します。再実行時は同じデモ環境を使います。既存資産の利用を指定された場合は対象を確認します。CLI は既存スタックを自動で取り込みません。
+
+<details>
+<summary>環境設定と承認コマンドを確認する</summary>
+
+`env/oci.json` を非公開の環境ファイルにコピーし、リージョン、コンパートメント OCID、namespace、許可 CIDR、Vault secret の OCID を記入します。リージョン変更時は両サービスの endpoint も合わせてください。既存の設定ファイルは上書きしないでください。
 
 初回は次の各段階で結果を利用者に見せ、許可を得てから次のコマンドへ進みます。コードは直前の出力の「承認コード」に置き換えてください。Codex に依頼した場合、許可を受けた Codex がコードを入力します。
 
 ```sh
-cp env/oci.json env/oci.local.json
-# 対象値を記入後
+cp -n env/oci.json env/oci.local.json
+```
+
+設定を記入してから次を実行します。`doctor` は ADB・AIDP・バケットの一覧を読み取れるかを確認します。作成・削除や Vault 読取、Notebook 実行の権限は各工程で確認します。
+
+```sh
 python demo.py doctor --env env/oci.local.json
 python demo.py plan --env env/oci.local.json
 ```
@@ -95,50 +168,110 @@ python demo.py plan --env env/oci.local.json --approve STACK_CODE
 python demo.py apply --env env/oci.local.json --approve PLAN_CODE
 ```
 
+</details>
+
 ### デモを実行する
+
+初回、変化後、同じ入力の再実行の順で確認します。実行後は **DEMO_VIEWER** でログインし、要確認件数と指標合計を見て、対象 ID を選び判定根拠を確認します。
+
+<details>
+<summary>実行コマンドと別の題材への切り替え</summary>
+
+契約更新の例です。最後の2行では、判定条件を90日に変更して初回と比較します。保存先は未使用のファイル名を指定します。
 
 ```sh
 python demo.py run --env env/oci.local.json --scenario baseline
 python demo.py run --env env/oci.local.json --scenario updated
 python demo.py run --env env/oci.local.json --scenario updated
+python change_rule.py specs/renewal.json /tmp/renew90.json '120日を90日にして'
 python demo.py run --env env/oci.local.json --scenario baseline --spec /tmp/renew90.json
 ```
 
 設備保全では専用の別環境設定と固有の `demo_id` を用意し、各コマンドで `--spec specs/maintenance.json` を指定します。再開時は中断時と同じ仕様を使います。
 
+</details>
+
+### 中断したとき
+
 ジョブ送信後は AIDP が ADB 公開まで実行します。端末を切断した場合は `resume` でジョブの結果確認と APEX 配備・検証を続けます。
 
 初回は AIDP の専用インスタンス・既定ワークスペースの作成後に Credential Store を確認します。登録が必要な場合は CLI が対象名と再開方法を表示します。`resume` は接続先と実リソースを再確認し、中断時の仕様・シナリオで続けます。`status` は保存状態を表示します。
 
-実行結果は既定で `~/.local/state/aidp-demo/<環境>/<demo_id>/` に保存します。各回の `result-*.json` に画面 URL、ログイン名、期待値、実測値、根拠の件数、画面画像の場所が入ります。DEMO_VIEWER でログインし、要確認件数、指標合計、対象一覧、対象 ID を選んだときの判定根拠を確認します。
-
 ## デモの説明用 HTML スライド
 
-`run` は APEX の画面検証に成功すると、実行結果と同じフォルダに `slides-<実行ID>.html` を出力します。結果 JSON の `slides` に保存先が入ります。画像を埋め込んだ単一ファイルなので、デモ環境を削除した後もブラウザーで開けます。共有前に業務要件、環境名、画面に写っている内容を確認してください。
+APEX の画面検証が完了すると、次の4枚を画像付きの HTML ファイルにまとめます。
 
 1. **デモシナリオ**で、誰が何を判断するかと今回の件数を紹介します。
 2. **環境構成図**で、リージョン、計算環境、ストレージ、ADB、APEX と JDBC の接続経路を示します。
 3. **データの流れ**で、公開 CSV のデータを原本から Gold、ADB、画面まで追います。
 4. **APEX の実画面**で、検証時のスクリーンショットと操作の順番を示します。
 
-左右キーまたは画面下のメニューでページを移動できます。「印刷」で全ページを PDF に保存できます。`python demo.py local --scenario updated` はローカル検証の結果から `local/<snapshot>/slides.html` を作成し、最後のページには画面例を表示します。
+左右キーでページを送り、「印刷」で PDF に保存できます。環境の削除後も閲覧できます。共有前に業務要件、環境名、画像に写っている内容を確認してください。
+
+<details>
+<summary>スライドと検証結果の保存先</summary>
+
+既定の保存先は `~/.local/state/aidp-demo/` です。
+
+実機では `<環境>/<demo_id>/` に `slides-<実行ID>.html` と `result-*.json` が保存されます。JSON には画面 URL、ログイン名、期待値、実測値、根拠の件数、画面画像の場所、スライドの保存先（`slides`）が入ります。
+
+</details>
 
 ## デモ終了後に環境を削除する
 
-Codex に「`$aidp-demo` このデモの削除対象を見せてください」と依頼します。CLI では次のコマンドで、専用スタックと各 OCID、AIDP の実行履歴、バケットの件数、削除するデータと維持する資産を確認します。
+Codex に「`$aidp-demo` このデモの削除対象を見せてください」と依頼します。専用スタックと各 OCID、AIDP の実行履歴、バケットの件数、削除するデータと維持する資産を確認します。
+
+**専用の ADB と AIDP に保存したデータも削除されます。** 対象一覧を確認し、明示的に削除を許可した場合に限り実行します。
+
+<details>
+<summary>削除対象の確認と承認コマンド</summary>
 
 ```sh
 python demo.py destroy-plan --env env/oci.local.json
 ```
 
-**専用の ADB と AIDP に保存したデータも削除されます。** 一覧を確認し、利用者が明示的に削除を許可したら、提示された削除用コードを指定します。
+承認後、`DELETE_CODE` を直前の出力の削除用コードに置き換えます。
 
 ```sh
 python demo.py destroy --env env/oci.local.json --approve DELETE_CODE
 ```
 
+</details>
+
 実行中のデモジョブ停止、登録済みの AIDP 資産とバケット内データの整理、Destroy、削除確認、スタック削除までを順に実行します。中断時は `status` で工程を確認し、表示された `resume` コマンドで再開します。対象に差分があれば、改めて一覧を確認して承認します。[削除と再開の詳細](docs/operations.md#費用と片付け)
 
-## OCI Alloy と検証状況
+---
 
-顧客の仕様は `specs/`、環境値は `env/`、環境別の実行可否と代替手順は [互換性台帳](docs/compatibility.md) で管理します。Alloy 側の設定は空のテンプレートから開始します。ローカル検証の実測値と実環境で残っている受入項目は [検証記録](docs/verification.md) に記載しています。
+## 技術資料
+
+[開発ガイド](AGENTS.md) · [OCI の運用手順](docs/operations.md) · [環境別の確認台帳](docs/compatibility.md) · [検証記録](docs/verification.md)
+
+### APEX 画面を新規作成・変更する
+
+画面を新しく作るときや既存画面を変更するときは、Oracle の APEX Skill を追加で使います。デモの相談や、同梱の練習用アプリをそのまま配備する場合は、APEX Skill の導入は不要です。
+
+1. APEX Skill が未導入の場合は、Codex に「`$skill-installer` で https://github.com/oracle/skills/tree/main/apex の `apex` フォルダ一式を、この Codex 環境にインストールしてください」と依頼します。バージョン選択や検証・配備の手順も含まれるため、サブフォルダごと導入します。
+2. Codex で `$apex` が利用できることを確認し、`$aidp-demo` に作りたい画面を伝えます。Codex が配備先の APEX バージョンを確認し、対応する APEXlang の手順を使います。配備先が未定なら、編集中のアプリの `.apex/apexlang.json` にある `mmdVersion` を開発時の基準にします。
+
+同梱ソースは APEX 26.2 用が [app/](app/)、26.1 用が [app-26.1/](app-26.1/) です。導入した Skill の構成は Oracle の公開リポジトリで確認できます。[Oracle APEX Skill](https://github.com/oracle/skills/tree/main/apex)
+
+### Oracle 公式サンプルを AIDP から直接取り込む
+
+<details>
+<summary>取得元・判定条件・各層の処理を見る</summary>
+
+`run` では AIDP Notebook のドライバーが [oracle-aidp-samples](https://github.com/oracle-samples/oracle-aidp-samples) から題材ごとに3つの CSV を HTTPS で取得します。[固定コミットと SHA-256](pipeline/sources.json) を検証し、失敗時は公開を停止します。PC での中継や手動アップロードはありません。
+
+- [Weekly Business Review](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-hub/agent-samples/weekly-business-review/sample_data) の契約更新、利用状況、サポート情報（各15行）を顧客と週で結合します。対象週に更新まで120日以内、利用増減率が負、未解決エスカレーション2件以上をすべて満たす顧客を抽出します。既存のリスク評価とは別の練習用判定です。2週分を毎回読み、指定週だけを公開します。欠落した顧客は改善と判定しません。
+- [Utility Operator](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-flows/visual-flow/utility-operator/data/Database_Tables) の設備25件、点検60件、作業指示40件を使います。最新点検に不具合があり、完了済みも含め作業指示が一度もない設備を供給先数順に示します。追加の指示は Silver でのみ生成します。供給先数の合計は延べ数です。
+
+|処理|実行内容|
+|---|---|
+|取込・Bronze|専用バケットの `runs/<実行ID>/raw/` に CSV の原文を保存し、Bronze に文字列のまま Parquet で保存|
+|Silver|重複行を除去し、型を統一して対象週または最新点検を照合|
+|Gold|判定ルールで絞り、対象別の指標と根拠を Parquet で保存|
+|ADB・APEX|Spark JDBC で DEMO_STAGE に書き込み、件数と指標を照合。集計・根拠・受領記録を一括で置換し、APEX から実テーブルを参照|
+
+AIDP のドライバーから `raw.githubusercontent.com:443` への DNS・HTTPS、バケットの読書き、ドライバーとワーカーから ADB への JDBC/TLS が必要です。ADB にバケット読取権限を付ける必要はありません。
+
+</details>

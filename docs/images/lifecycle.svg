@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="487" viewBox="0 0 1080 487" role="img" aria-labelledby="title">
+<title id="title">構築の順序。要件を決め、利用者がスタック作成と基盤構築を順に承認。実行後、削除対象を承認してから片付ける。</title>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#256961"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="18" fill="#f5f8fb"/>
+<g font-family="system-ui, Hiragino Sans, Meiryo, sans-serif" text-anchor="middle" fill="#17344d">
+<rect x="26" y="16" width="320" height="48" rx="12" fill="#17344d" stroke="#17344d" stroke-width="1.5"/>
+<text x="186" y="48" font-size="22" font-weight="700" fill="white">利用者</text>
+<rect x="363" y="16" width="320" height="48" rx="12" fill="#17344d" stroke="#17344d" stroke-width="1.5"/>
+<text x="523" y="48" font-size="22" font-weight="700" fill="white">Codex と PC</text>
+<rect x="717" y="16" width="320" height="48" rx="12" fill="#17344d" stroke="#17344d" stroke-width="1.5"/>
+<text x="877" y="48" font-size="22" font-weight="700" fill="white">OCI</text>
+<rect x="26" y="80" width="320" height="63" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="186" y="120" font-size="20" font-weight="700" fill="#17344d">1　要件を伝える</text>
+<rect x="363" y="80" width="320" height="63" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="523" y="120" font-size="20" font-weight="500" fill="#17344d">業務と判定条件を整理</text>
+<rect x="717" y="80" width="320" height="63" rx="12" fill="#e1f3ed" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="877" y="120" font-size="20" font-weight="500" fill="#17344d">作成先と接続経路を確認</text>
+<path d="M523 143L523 160" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="26" y="161" width="320" height="63" rx="12" fill="#ffefd3" stroke="#e7b569" stroke-width="1.5"/>
+<text x="186" y="201" font-size="20" font-weight="700" fill="#854700">2　スタック作成を承認</text>
+<rect x="363" y="161" width="320" height="63" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="523" y="201" font-size="20" font-weight="500" fill="#17344d">作成先と名前を提示</text>
+<rect x="717" y="161" width="320" height="63" rx="12" fill="#e1f3ed" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="877" y="201" font-size="20" font-weight="500" fill="#17344d">専用スタック・Plan 作成</text>
+<path d="M523 224L523 241" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="26" y="242" width="320" height="63" rx="12" fill="#ffefd3" stroke="#e7b569" stroke-width="1.5"/>
+<text x="186" y="282" font-size="20" font-weight="700" fill="#854700">3　構築を承認</text>
+<rect x="363" y="242" width="320" height="63" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="523" y="282" font-size="20" font-weight="500" fill="#17344d">構成・費用の範囲を提示</text>
+<rect x="717" y="242" width="320" height="63" rx="12" fill="#e1f3ed" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="877" y="282" font-size="20" font-weight="500" fill="#17344d">Terraform で基盤を作成</text>
+<path d="M523 305L523 322" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="26" y="323" width="320" height="63" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="186" y="363" font-size="20" font-weight="700" fill="#17344d">4　結果を確認する</text>
+<rect x="363" y="323" width="320" height="63" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="523" y="363" font-size="20" font-weight="500" fill="#17344d">配備・画面検証・資料生成</text>
+<rect x="717" y="323" width="320" height="63" rx="12" fill="#e1f3ed" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="877" y="363" font-size="20" font-weight="500" fill="#17344d">AIDP で加工、ADB に公開</text>
+<path d="M523 386L523 403" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="26" y="404" width="320" height="63" rx="12" fill="#ffefd3" stroke="#e7b569" stroke-width="1.5"/>
+<text x="186" y="444" font-size="20" font-weight="700" fill="#854700">5　削除を承認</text>
+<rect x="363" y="404" width="320" height="63" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="523" y="444" font-size="20" font-weight="500" fill="#17344d">削除対象と残す資産を提示</text>
+<rect x="717" y="404" width="320" height="63" rx="12" fill="#e1f3ed" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="877" y="444" font-size="20" font-weight="500" fill="#17344d">整理・Destroy・削除確認</text>
+</g>
+</svg>

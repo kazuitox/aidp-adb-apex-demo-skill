@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="470" viewBox="0 0 1080 470" role="img" aria-labelledby="title">
+<title id="title">練習用デモのデータ経路。AIDP が Oracle GitHub から直接取得し、専用バケットに保存。Gold は JDBC で ADB に公開し、APEX で確認。</title>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#256961"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="18" fill="#f5f8fb"/>
+<g font-family="system-ui, Hiragino Sans, Meiryo, sans-serif" text-anchor="middle" fill="#17344d">
+<rect x="24" y="20" width="308" height="65" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="178" y="47" font-size="21" font-weight="700" fill="#17344d">Oracle GitHub</text>
+<text x="178" y="72" font-size="18" font-weight="500" fill="#17344d">公式サンプル CSV</text>
+<path d="M332 52L401 52" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="405" y="20" width="271" height="65" rx="12" fill="#096861" stroke="#096861" stroke-width="1.5"/>
+<text x="540" y="47" font-size="21" font-weight="700" fill="white">AIDP Notebook</text>
+<text x="540" y="72" font-size="18" font-weight="500" fill="white">HTTPS で直接取得</text>
+<path d="M540 85L540 144" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="762" y="20" width="295" height="65" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="909" y="47" font-size="20" font-weight="700" fill="#17344d">利用者のブラウザー</text>
+<text x="909" y="72" font-size="18" font-weight="500" fill="#17344d">APEX にログイン</text>
+<path d="M909 85L909 144" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<text x="59" y="133" font-size="22" font-weight="700" fill="#17344d">OCI</text>
+<rect x="24" y="148" width="227" height="290" rx="12" fill="#e9f1fa" stroke="#bfd0df" stroke-width="1.5"/>
+<rect x="334" y="148" width="383" height="290" rx="12" fill="#e1f3ed" stroke="#97c6b9" stroke-width="1.5"/>
+<rect x="800" y="148" width="257" height="290" rx="12" fill="#eaeefa" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="137" y="187" font-size="24" font-weight="700" fill="#17344d">Object Storage</text>
+<text x="525" y="187" font-size="24" font-weight="700" fill="#17344d">AIDP</text>
+<text x="928" y="187" font-size="24" font-weight="700" fill="#17344d">ADB</text>
+<rect x="350" y="207" width="351" height="57" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="412" y="243" font-size="21" font-weight="700" fill="#925129">Bronze</text>
+<text x="592" y="243" font-size="20" font-weight="500" fill="#17344d">原本を取り込む</text>
+<path d="M525 264L525 285" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="350" y="286" width="351" height="57" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="412" y="322" font-size="21" font-weight="700" fill="#4e6579">Silver</text>
+<text x="592" y="322" font-size="20" font-weight="500" fill="#17344d">整形して結合する</text>
+<path d="M525 343L525 364" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="350" y="365" width="351" height="57" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="412" y="401" font-size="21" font-weight="700" fill="#88600b">Gold</text>
+<text x="592" y="401" font-size="20" font-weight="500" fill="#17344d">対象と根拠を集計</text>
+<rect x="39" y="207" width="197" height="215" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="137" y="250" font-size="21" font-weight="700" fill="#17344d">非公開バケット</text>
+<text x="137" y="297" font-size="21" font-weight="500" fill="#17344d">CSV 原本</text>
+<text x="137" y="343" font-size="21" font-weight="500" fill="#17344d">各層のデータ</text>
+<text x="137" y="375" font-size="20" font-weight="500" fill="#17344d">Parquet</text>
+<text x="292" y="291" font-size="18" font-weight="700" fill="#17344d">読書き</text>
+<path d="M254 311L331 311" stroke="#256961" stroke-width="3" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<rect x="815" y="207" width="227" height="89" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="928" y="242" font-size="23" font-weight="700" fill="#17344d">APEX</text>
+<text x="928" y="274" font-size="20" font-weight="500" fill="#17344d">一覧・判定根拠</text>
+<rect x="815" y="338" width="227" height="84" rx="12" fill="#fff" stroke="#bfd0df" stroke-width="1.5"/>
+<text x="928" y="372" font-size="21" font-weight="700" fill="#17344d">実テーブル</text>
+<text x="928" y="402" font-size="20" font-weight="500" fill="#17344d">集計・明細</text>
+<path d="M928 337L928 298" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+<text x="759" y="369" font-size="18" font-weight="700" fill="#17344d">JDBC</text>
+<path d="M718 392L798 392" stroke="#256961" stroke-width="3" marker-end="url(#arrow)"/>
+</g>
+</svg>
