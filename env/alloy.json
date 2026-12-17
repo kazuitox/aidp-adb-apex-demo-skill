@@ -1,0 +1,55 @@
+{
+  "platform": "alloy",
+  "profile": "",
+  "region": "",
+  "demo_id": "",
+  "compartment_id": "",
+  "namespace": "",
+  "admin_secret_id": "",
+  "allowed_clients": [],
+  "aidp_endpoint": "",
+  "object_endpoint": "",
+  "shape": "",
+  "spark_version": "",
+  "credential_name": "",
+  "credential_key": "",
+  "procedures": {
+    "infra": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
+    "storage": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
+    "workbench": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
+    "transfer": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
+    "apex": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    }
+  },
+  "loader_secret_id": "",
+  "viewer_secret_id": ""
+}

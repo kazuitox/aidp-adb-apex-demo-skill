@@ -1,0 +1,210 @@
+page 1 (
+    name: 決済モニター
+    alias: HOME
+    title: カード決済モニター
+    appearance {
+        pageTemplate: @/standard
+    }
+
+    region metric (
+        name: アラート件数
+        type: classicReport
+        source {
+            location: localDatabase
+            type: sqlQuery
+            sqlQuery:
+                ```sql
+                select count(*) as alert_count from demo_alerts
+                ```
+        }
+        layout {
+            sequence: 10
+            slot: body
+        }
+        appearance {
+            template: @/standard
+        }
+        componentAppearance {
+            template: @/standard
+        }
+        reportLayout {
+            numberOfRows: 50
+        }
+        messages {
+            whenNoDataFound: 該当する取引はありません
+        }
+        column ALERT_COUNT (
+            reportColumnQueryId: 1
+            derivedColumn: N
+            heading {
+                heading: 調査候補（件）
+            }
+            layout {
+                sequence: 1
+            }
+        )
+    )
+
+    region alerts (
+        name: 調査候補
+        type: classicReport
+        source {
+            location: localDatabase
+            type: sqlQuery
+            sqlQuery:
+                ```sql
+                select alert_id, card_id, txn_count, total_yen from demo_alerts order by alert_id
+                ```
+        }
+        layout {
+            sequence: 20
+            slot: body
+        }
+        appearance {
+            template: @/standard
+        }
+        componentAppearance {
+            template: @/standard
+        }
+        reportLayout {
+            numberOfRows: 50
+        }
+        messages {
+            whenNoDataFound: 該当する取引はありません
+        }
+        column ALERT_ID (
+            type: link
+            link {
+                target: {
+                    page: 1
+                    items: {
+                        P1_ALERT_ID: \#ALERT_ID#\
+                    }
+                    action: resetPagination
+                }
+                linkText: #ALERT_ID#
+            }
+            reportColumnQueryId: 1
+            derivedColumn: N
+            heading {
+                heading: アラートID
+            }
+            layout {
+                sequence: 1
+            }
+        )
+        column CARD_ID (
+            reportColumnQueryId: 2
+            derivedColumn: N
+            heading {
+                heading: カード
+            }
+            layout {
+                sequence: 2
+            }
+        )
+        column TXN_COUNT (
+            reportColumnQueryId: 3
+            derivedColumn: N
+            heading {
+                heading: 根拠件数
+            }
+            layout {
+                sequence: 3
+            }
+        )
+        column TOTAL_YEN (
+            reportColumnQueryId: 4
+            derivedColumn: N
+            heading {
+                heading: 合計金額（円）
+            }
+            layout {
+                sequence: 4
+            }
+        )
+    )
+
+    region evidence (
+        advanced {
+            htmlDomId: demo-evidence
+        }
+        name: 根拠となる取引
+        type: classicReport
+        source {
+            location: localDatabase
+            type: sqlQuery
+            sqlQuery:
+                ```sql
+                select alert_id, txn_id, to_char(date '1970-01-01' + event_sec / 86400, 'YYYY-MM-DD HH24:MI:SS') as event_utc, amount_yen from demo_evidence where :P1_ALERT_ID is null or alert_id = :P1_ALERT_ID order by alert_id, event_sec, txn_id
+                ```
+        }
+        layout {
+            sequence: 30
+            slot: body
+        }
+        appearance {
+            template: @/standard
+        }
+        componentAppearance {
+            template: @/standard
+        }
+        reportLayout {
+            numberOfRows: 50
+        }
+        messages {
+            whenNoDataFound: 該当する取引はありません
+        }
+        column ALERT_ID (
+            reportColumnQueryId: 1
+            derivedColumn: N
+            heading {
+                heading: アラートID
+            }
+            layout {
+                sequence: 1
+            }
+        )
+        column TXN_ID (
+            reportColumnQueryId: 2
+            derivedColumn: N
+            heading {
+                heading: 取引ID
+            }
+            layout {
+                sequence: 2
+            }
+        )
+        column EVENT_UTC (
+            reportColumnQueryId: 3
+            derivedColumn: N
+            heading {
+                heading: 決済時刻（UTC）
+            }
+            layout {
+                sequence: 3
+            }
+        )
+        column AMOUNT_YEN (
+            reportColumnQueryId: 4
+            derivedColumn: N
+            heading {
+                heading: 金額（円）
+            }
+            layout {
+                sequence: 4
+            }
+        )
+    )
+    pageItem P1_ALERT_ID (
+        type: hidden
+        layout {
+            sequence: 10
+            region: @evidence
+            slot: regionBody
+        }
+        security {
+            sessionStateProtection: checksumRequiredSessionLevel
+        }
+    )
+)

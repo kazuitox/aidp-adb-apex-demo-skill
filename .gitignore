@@ -1,0 +1,15 @@
+.DS_Store
+__pycache__/
+.venv/
+.state/
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars*
+.env
+*.pem
+*.p12
+Wallet*/
+spark-warehouse/
+derby.log
+env/*.local.json
