@@ -10,6 +10,15 @@ Codex でこのフォルダを開き、`$aidp-demo` に続けて、どんなデ�
 
 練習には、実装済みのカード決済デモを使えます。[カード決済の要件例](examples/customer-memo.md) · [ヒアリングの進め方](START.md)
 
+## APEX 画面を新規作成・変更する
+
+画面を新しく作るときや既存画面を変更するときは、Oracle の APEX Skill を追加で使います。デモの相談や、同梱のカード決済アプリをそのまま配備する場合は、APEX Skill の導入は不要です。
+
+1. APEX Skill が未導入の場合は、Codex に「`$skill-installer` で https://github.com/oracle/skills/tree/main/apex の `apex` フォルダ一式を、この Codex 環境にインストールしてください」と依頼します。バージョン選択や検証・配備の手順も含まれるため、サブフォルダごと導入します。
+2. Codex で `$apex` が利用できることを確認し、`$aidp-demo` に作りたい画面を伝えます。Codex が配備先の APEX バージョンを確認し、対応する APEXlang の手順を使います。配備先が未定なら、編集中のアプリの `.apex/apexlang.json` にある `mmdVersion` を開発時の基準にします。
+
+同梱ソースは APEX 26.2 用が [app/](app/)、26.1 用が [app-26.1/](app-26.1/) です。導入した Skill の構成は Oracle の公開リポジトリで確認できます。[Oracle APEX Skill](https://github.com/oracle/skills/tree/main/apex)
+
 ## カード決済デモの処理の流れ
 
 **AIDP でテストデータを生成し、Gold を Spark JDBC で ADB に直接書き込みます。** クラウド実行では PC に原本や Gold を中継しません。PC は構築、ジョブの開始・監視、APEX の配備と画面確認を担当します。
