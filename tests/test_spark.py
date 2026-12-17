@@ -45,3 +45,46 @@ class Acceptance(unittest.TestCase):
                 self.assertEqual(run(changed, "burst", root, spark)["alerts"], 0)
         finally:
             spark.stop()
+
+    def test_notebook_generation_and_jdbc(self):
+        import json
+        import uuid
+
+        from pipeline.notebook import preview
+
+        spark = (
+            SparkSession.builder.master("local[2]")
+            .appName("notebook-jdbc")
+            .config("spark.ui.enabled", "false")
+            .config("spark.sql.shuffle.partitions", 2)
+            .getOrCreate()
+        )
+        try:
+            url = "jdbc:derby:memory:demo" + uuid.uuid4().hex + ";create=true"
+            options = {"url": url, "driver": "org.apache.derby.jdbc.EmbeddedDriver"}
+            db = spark._jvm.java.sql.DriverManager.getConnection(url)
+            stmt = db.createStatement()
+            stmt.execute(
+                "create table DEMO_STAGE (BATCH_ID varchar(32) not null, KIND varchar(1) not null,"
+                " ALERT_ID varchar(100), TXN_ID varchar(100), CARD_ID varchar(80),"
+                " EVENT_SEC bigint, AMOUNT_YEN bigint, TXN_COUNT bigint)"
+            )
+            stmt.close()
+            db.close()
+            spec = specification(ROOT / "specs/card.json")
+            with tempfile.TemporaryDirectory() as directory:
+                for scenario, expected in [("normal", (0, 0)), ("burst", (1, 6))]:
+                    nb = preview(spec, scenario, Path(directory))
+                    self.assertFalse(list(Path(directory).glob("*.jsonl")))
+                    scope = {"spark": spark}
+                    for cell in json.loads(Path(nb["notebook"]).read_text())["cells"]:
+                        if cell["cell_type"] == "code":
+                            exec("".join(cell["source"]), scope)
+                    self.assertEqual(scope["raw"].count(), 16 + expected[1])
+                    counts = scope["stage_gold"](spark, scope["base"] + "/gold", scenario, options)
+                    self.assertEqual(counts, expected)
+                    rows = spark.read.jdbc(url, "DEMO_STAGE").filter("BATCH_ID = '" + scenario + "'")
+                    actual = {r.KIND: r["count"] for r in rows.groupBy("KIND").count().collect()}
+                    self.assertEqual(actual, {"P": 1, **({"A": 1, "E": 6} if expected[0] else {})})
+        finally:
+            spark.stop()

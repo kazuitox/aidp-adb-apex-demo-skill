@@ -31,15 +31,19 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def snapshot(spec, scenario):
-    objects = datasets(spec, scenario)
+def snapshot_id(spec, scenario):
     identity = [
         spec["template"],
         spec.get("rule"),
-        [digest(b) for b in objects.values()],
+        spec["fixture"],
+        scenario,
         adapter(spec["template"]).transform_source(),
     ]
-    return digest(json.dumps(identity, sort_keys=True).encode())[:24], objects
+    return digest(json.dumps(identity, sort_keys=True).encode())[:24]
+
+
+def snapshot(spec, scenario):
+    return snapshot_id(spec, scenario), datasets(spec, scenario)
 
 
 def adapter(name):

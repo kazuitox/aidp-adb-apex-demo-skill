@@ -10,7 +10,7 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
-from .spec import ROOT, adapter, digest, read, snapshot
+from .spec import ROOT, adapter, digest, read, snapshot_id
 from .workbench import Workbench
 
 TF_KEYS = (
@@ -36,12 +36,11 @@ GUIDE = {
     "設定": "環境 JSON に表示された不足項目を設定してください。対象の秘密値は Vault に置き、OCID のみ指定します。",
     "基盤計画": "infra の Terraform 設定、対象コンパートメントでの参照権限、リージョンと CLI を確認してください。",
     "基盤作成": "同じ対象の Terraform state と実リソースを照合してください。途中失敗時は plan を再生成し差分を確認後に apply します。",
-    "接続": "利用者 端末から ADB の TLS ポート、AIDP API と Object Storage の HTTPS へ到達できるか確認してください。Vault の3つの Secret Bundle の読取権限も確認してください。",
+    "接続": "利用者 端末から ADB の TLS ポート、AIDP API と Vault の HTTPS へ到達できるか確認してください。Vault の3つの Secret Bundle の読取権限も確認してください。",
     "スキーマ": "ADB の ADMIN 権限、CARD_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
-    "原本": "利用者 の対象デモバケットへの読書き権限を確認してください。",
     "計算環境": "Workbench で既定ワークスペースの利用権限、Compute の作成権限・Shape・サービス制限を確認してください。",
     "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は CARD_DEMO の Vault シークレットと同じものです。実行ユーザーに利用権限を付与してください。",
-    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。Bronze はバケットの読取、Gold は書込、ADB は JDBC ドライバー・TLS 経路・ADB リソースプリンシパルのバケット読取を確認します。",
+    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
     "画面": "SQLCL_BIN を対応版に設定し、対象 ADB の CARD_DEMO ワークスペース、アプリの配備権限を確認してください。",
     "画面検証": "DEMO_VIEWER の Vault 資格情報、利用者 の HTTPS 接続経路と Chromium を確認してください。python -m playwright install chromium でブラウザーを準備した後、resume を実行します。",
     "照合": "対象 DB の DEMO_RECEIPT とアプリの解析スキーマを確認してください。受領した snapshot と入力が一致する必要があります。",
@@ -128,16 +127,11 @@ def clients(cfg):
     return (
         oci.database.DatabaseClient(auth, signer=signer),
         oci.secrets.SecretsClient(auth, signer=signer),
-        oci.object_storage.ObjectStorageClient(
-            auth, signer=signer, service_endpoint=cfg["object_endpoint"]
-        ),
         signer,
     )
 
 
 def real_run(cfg, spec, scenario, folder, state, stage, done, save):
-    import oci
-
     business = adapter(spec["template"])
 
     require(
@@ -145,7 +139,6 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         (
             *TF_KEYS,
             "aidp_endpoint",
-            "object_endpoint",
             "loader_secret_id",
             "viewer_secret_id",
             "shape",
@@ -154,21 +147,14 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
             "credential_key",
         ),
     )
-    for key in ("aidp_endpoint", "object_endpoint"):
-        url = urlsplit(cfg[key])
-        if (
-            url.scheme != "https"
-            or not url.hostname
-            or url.username
-            or url.query
-            or url.fragment
-            or url.path.strip("/")
-        ):
-            raise ValueError("HTTPS エンドポイントが必要です: " + key)
+    url = urlsplit(cfg["aidp_endpoint"])
+    if (url.scheme != "https" or not url.hostname or url.username
+            or url.query or url.fragment or url.path.strip("/")):
+        raise ValueError("HTTPS エンドポイントが必要です: aidp_endpoint")
     stage("接続")
     infra = provisioning("outputs", cfg, folder, state, save)
     cfg = dict(cfg, **infra, template=spec["template"])
-    db, vault, store, signer = clients(cfg)
+    db, vault, signer = clients(cfg)
     adb = db.get_autonomous_database(infra["adb"]).data
     if (
         adb.compartment_id != cfg["compartment_id"]
@@ -193,22 +179,8 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     stage("スキーマ")
     release, wid = business.prepare_database(cfg, admin, loader, viewer)
     done()
-    stage("原本")
-    version, files = snapshot(spec, scenario)
-    keys = []
-    for name, body in files.items():
-        key = f"raw/{name}-{digest(body)}.jsonl"
-        try:
-            store.put_object(cfg["namespace"], cfg["bucket"], key, body, if_none_match="*")
-        except oci.exceptions.ServiceError as e:
-            if e.status != 412:
-                raise
-            existing = store.get_object(cfg["namespace"], cfg["bucket"], key).data.content
-            if existing != body:
-                raise ValueError("保存済み原本が異なります")
-        keys.append(key)
-    done()
-    notebook = business.render(cfg, version, keys, spec)
+    version = snapshot_id(spec, scenario)
+    notebook = business.render(cfg, version, scenario, spec)
     persist(folder / (spec["template"] + ".ipynb"), notebook)
     wb = Workbench(cfg, infra["aidp"], signer)
     stage("転送認証")

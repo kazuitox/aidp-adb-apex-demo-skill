@@ -1,6 +1,34 @@
 """決済デモの業務処理。Notebook とローカル Spark で同じ関数を使う。"""
 
 
+def datasets(spec, scenario):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    fixture = spec["fixture"]
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def row(card, i, elapsed):
+        time = (base + timedelta(seconds=elapsed)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"txn_id": f"{card}-{i:04}", "card_id": card, "event_utc": time, "amount_yen": 1000 + i}
+
+    result = {
+        "normal": [
+            row(f"TEST-{c:04}", i, 2 * 86400 * i + c)
+            for c in range(fixture["normal_cards"])
+            for i in range(2)
+        ]
+    }
+    if scenario == "burst":
+        result["additional"] = [
+            row("TEST-BURST", i, i * fixture["spacing_seconds"]) for i in range(fixture["burst_count"])
+        ]
+    return {
+        key: "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode()
+        for key, rows in result.items()
+    }
+
+
 def bronze(spark, inputs, path):
     from pyspark.sql import functions as F
 

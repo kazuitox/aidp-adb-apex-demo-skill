@@ -8,6 +8,10 @@
 
 `demo.py` が開発・構築の入口です。`pipeline/card.py` はローカル Spark と AIDP に共通の業務処理です。業務別の入口は `scenarios/<template>.py` に置きます。ヒアリングでは題材を決め打ちせず、条件値は合意した顧客仕様から渡します。`infra/` に Terraform、`db/` に ADB の公開処理、`app/` と `app-26.1/` に APEX 26.2 と 26.1 のソースを置きます。画面を変えるときは両方の実テーブル参照を確認します。`env/` に顧客別ルールや秘密値を含めません。
 
+## データの扱い
+
+クラウド実行では AIDP Notebook 内で合成データを生成し、Gold を Spark JDBC で ADB に直接書き込みます。PC での生成や中継、ADB へのバケット読取権限の追加は行いません。ステージングと公開処理を分け、空の結果、再実行、障害時の前回結果の維持を確認してください。
+
 ## 開発と検証
 
 [README.md](README.md) に従って Python 環境を準備し、`python -m unittest discover -s tests -v` を実行します。テストは `tests/test_*.py` に置きます。ルール変更時は同じ入力で正常、追加、再実行、条件変更の結果を比較します。APEX は対象版の SQLcl で `apex validate -input app` または `apex validate -input app-26.1` を実行してください。

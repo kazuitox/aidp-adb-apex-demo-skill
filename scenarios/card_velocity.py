@@ -1,8 +1,6 @@
 """カード決済 MVP。新しい案件で使うのは業務要件が一致した場合だけ。"""
 
-import json
-from datetime import datetime, timedelta, timezone
-
+from pipeline.card import datasets
 from pipeline import card, notebook, oracle, screen
 from pipeline import local
 
@@ -33,31 +31,6 @@ def transform_source():
     return inspect.getsource(card)
 
 
-def datasets(spec, scenario):
-    fixture = spec["fixture"]
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-    def row(card, i, elapsed):
-        time = (base + timedelta(seconds=elapsed)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return {"txn_id": f"{card}-{i:04}", "card_id": card, "event_utc": time, "amount_yen": 1000 + i}
-
-    result = {
-        "normal": [
-            row(f"TEST-{c:04}", i, 2 * 86400 * i + c)
-            for c in range(fixture["normal_cards"])
-            for i in range(2)
-        ]
-    }
-    if scenario == "burst":
-        result["additional"] = [
-            row("TEST-BURST", i, i * fixture["spacing_seconds"]) for i in range(fixture["burst_count"])
-        ]
-    return {
-        key: "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode()
-        for key, rows in result.items()
-    }
-
-
 def expected_counts(spec, scenario):
     f = spec["fixture"]
     n = f["burst_count"]
@@ -79,17 +52,22 @@ def verify_database(cfg, loader, spec, scenario, version):
         if received != version:
             raise RuntimeError("公開済みスナップショットが入力と異なります")
         count = oracle.scalar(c, "select count(*) from demo_alerts")
-        c.execute("select txn_id from demo_evidence order by txn_id")
-        txns = [row[0] for row in c]
-    expected = expected_counts(spec, scenario)
-    if (count, len(txns)) != expected:
-        raise ValueError(f"件数不一致 実測={(count, len(txns))} 期待={expected}")
-    if txns != [f"TEST-BURST-{i:04}" for i in range(expected[1])]:
-        raise ValueError("根拠取引IDが入力と一致しません")
+        expected = expected_counts(spec, scenario)
+        rows = oracle.scalar(c, "select count(*) from demo_evidence")
+        # 主キーと件数も照合するため、全 ID が期待する集合に含まれれば一致する。
+        if (count, rows) != expected:
+            raise ValueError(f"件数不一致 実測={(count, rows)} 期待={expected}")
+        if rows and oracle.scalar(
+            c,
+            "select count(*) from demo_evidence where txn_id not in "
+            "(select 'TEST-BURST-' || to_char(level - 1, 'FM0000') from dual connect by level <= :n)",
+            n=rows,
+        ):
+            raise ValueError("根拠取引IDが入力と一致しません")
 
     return {
         "alerts": count,
-        "evidence": txns,
+        "evidence": rows,
         "expected": {"alerts": expected[0], "evidence": expected[1]},
         "login": "DEMO_VIEWER",
     }
@@ -99,8 +77,9 @@ def verify_screen(report, viewer, screenshot):
     screen.verify(report["screen"], viewer, report["alerts"], report["evidence"], screenshot)
 
 
-def render(cfg, version, keys, spec):
-    return notebook.render(dict(cfg, rule=spec["rule"], showcase=spec["showcase"]), version, keys)
+def render(cfg, version, scenario, spec):
+    settings = dict(cfg, fixture=spec["fixture"], rule=spec["rule"], showcase=spec["showcase"])
+    return notebook.render(settings, version, scenario)
 
 
 def preview(spec, scenario, directory):

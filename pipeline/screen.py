@@ -1,7 +1,7 @@
 """APEX Accounts にログインし、DB 照合とは別にブラウザーで表示内容を照合する。"""
 
 
-def verify(url, password, count, transactions, screenshot):
+def verify(url, password, count, evidence_count, screenshot):
     import re
 
     from playwright.sync_api import expect, sync_playwright
@@ -18,7 +18,7 @@ def verify(url, password, count, transactions, screenshot):
                 has=page.get_by_role("columnheader", name="調査候補（件）", exact=True)
             )
             expect(kpi.get_by_role("cell", name=str(count), exact=True)).to_be_visible(timeout=45000)
-            if transactions:
+            if evidence_count:
                 # APEX の改ページがない MVP の先頭50件を確認。後続ページも順にたどる。
                 page.get_by_role("link", name=re.compile(r"^TEST-BURST-")).first.click()
                 region = page.locator("#demo-evidence")
@@ -28,7 +28,7 @@ def verify(url, password, count, transactions, screenshot):
                         "table.t-Report-report tbody tr td:nth-child(2)"
                     ).all_text_contents()
                     found.extend(v.strip() for v in ids if v.strip())
-                    if len(found) >= len(transactions):
+                    if len(found) >= evidence_count:
                         break
                     nxt = region.locator("a.t-Report-paginationLink--next, a[rel=next]")
                     if not nxt.count():
@@ -37,7 +37,7 @@ def verify(url, password, count, transactions, screenshot):
                     nxt.first.click()
                     if first:
                         expect(region.get_by_text(first, exact=True)).to_have_count(0)
-                if sorted(found) != sorted(transactions):
+                if sorted(found) != [f"TEST-BURST-{i:04}" for i in range(evidence_count)]:
                     raise ValueError("APEX の根拠取引 ID と ADB が一致しません")
             else:
                 expect(

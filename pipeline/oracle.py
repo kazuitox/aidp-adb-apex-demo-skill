@@ -45,17 +45,6 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         if not scalar(c, "select count(*) from dba_users where username='CARD_DEMO'"):
             c.execute('create user CARD_DEMO identified by "' + loader_pass + '" quota 100M on data')
         c.execute("grant create session, create table, create procedure to CARD_DEMO")
-        c.execute("grant execute on dbms_cloud to CARD_DEMO")
-        if not scalar(
-            c,
-            "select count(*) from dba_credentials where owner='ADMIN' and credential_name='OCI$RESOURCE_PRINCIPAL'",
-        ):
-            c.execute("begin dbms_cloud_admin.enable_resource_principal(); end;")
-        if not scalar(
-            c,
-            "select count(*) from dba_tab_privs where grantee='CARD_DEMO' and owner='ADMIN' and table_name='OCI$RESOURCE_PRINCIPAL'",
-        ):
-            c.execute("begin dbms_cloud_admin.enable_resource_principal(username=>'CARD_DEMO'); end;")
         if not scalar(c, "select count(*) from apex_workspaces where workspace='CARD_DEMO'"):
             c.execute(
                 "begin apex_instance_admin.add_workspace(p_workspace=>'CARD_DEMO',p_primary_schema=>'CARD_DEMO'); end;"

@@ -3,8 +3,14 @@ import inspect
 from . import card, publish
 
 
-def render(cfg, version, keys):
+def publish_source():
+    return inspect.getsource(publish.stage_gold) + "\n" + inspect.getsource(publish.publish)
+
+
+def render(cfg, version, scenario):
     cells = []
+    fixture = {k: cfg["fixture"][k] for k in ("normal_cards", "burst_count", "spacing_seconds")}
+    rule = {k: cfg["rule"][k] for k in ("window_minutes", "min_transactions")}
 
     def cell(kind, body):
         content = {
@@ -18,7 +24,6 @@ def render(cfg, version, keys):
         cells.append(content)
 
     prefix = f"oci://{cfg['bucket']}@{cfg['namespace']}/"
-    web = f"{cfg['object_endpoint']}/n/{cfg['namespace']}/b/{cfg['bucket']}/o/"
     cell(
         "markdown",
         "# カード決済の調査候補を見つける\n"
@@ -29,8 +34,25 @@ def render(cfg, version, keys):
     cell(
         "code",
         "import uuid\nspark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
-        f"inputs = {[prefix + key for key in keys]!r}\nsnapshot_id = {version!r}\n"
-        f"base = {prefix!r} + 'runs/' + uuid.uuid4().hex\nrule = {cfg['rule']!r}",
+        f"snapshot_id = {version!r}\n"
+        f"base = {prefix!r} + 'runs/' + uuid.uuid4().hex\nrule = {rule!r}",
+    )
+    cell(
+        "markdown",
+        "## 合成データの生成\n仕様の件数と間隔から架空の決済を生成し、実行ごとに原本を保存します。"
+        "normal は通常分、burst は通常分と追加分です。出力名と行数を確認します。",
+    )
+    cell(
+        "code",
+        inspect.getsource(card.datasets)
+        + f"\noriginals = datasets({{'fixture': {fixture!r}}}, {scenario!r})\n"
+        + "inputs = []\n"
+        "for name, body in originals.items():\n"
+        "    path = base + '/raw/' + name\n"
+        "    lines = body.decode('utf-8').splitlines()\n"
+        "    spark.createDataFrame(lines, 'string').coalesce(1).write.text(path)\n"
+        "    inputs.append(path)\n"
+        "    print(name, len(lines), '件')",
     )
     for title, desc, func, action in [
         (
@@ -56,13 +78,12 @@ def render(cfg, version, keys):
         cell("code", inspect.getsource(func) + "\n" + action)
     cell(
         "markdown",
-        "## ADB に公開する\n同じ経路で試験用の1行を読み、成功したら Gold の集計と明細を実テーブルへ公開します。最後の件数を APEX と照合してください。",
+        "## ADB に公開する\nGold の集計・明細と確認用1行を Spark JDBC で DEMO_STAGE に直接書き込みます。ADB が件数と金額を検証し、実テーブルを更新します。最後の件数を APEX と照合してください。",
     )
     safe = {k: cfg[k] for k in ("dsn", "credential_name", "credential_key")}
     cell(
         "code",
-        inspect.getsource(publish.publish) + f"\npublish(spark, aidputils, {safe!r}, base + '/gold', "
-        f"{prefix + 'transfer'!r}, {web + 'transfer'!r}, snapshot_id)",
+        publish_source() + f"\npublish(spark, aidputils, {safe!r}, base + '/gold', snapshot_id)",
     )
     return {
         "nbformat": 4,
@@ -74,41 +95,35 @@ def render(cfg, version, keys):
 
 def preview(spec, scenario, directory):
     """実機がないときも 利用者 が同一の加工セルを実行・説明できるファイルを生成する。"""
-    from .spec import snapshot
+    from .spec import snapshot_id
 
     directory.mkdir(parents=True, exist_ok=True)
-    version, originals = snapshot(spec, scenario)
-    inputs = []
-    for name, body in originals.items():
-        target = directory / (name + ".jsonl")
-        target.write_bytes(body)
-        inputs.append(str(target))
+    version = snapshot_id(spec, scenario)
     nb = render(
         dict(
             spec,
             bucket="preview",
             namespace="preview",
-            object_endpoint="https://example.invalid",
             dsn="",
             credential_name="",
             credential_key="",
         ),
         version,
-        [],
+        scenario,
     )
     start = (
         "from pyspark.sql import SparkSession\nimport tempfile\n"
         "spark = SparkSession.builder.master('local[2]').appName('AIDP demo').getOrCreate()\n"
         "spark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
         "base = tempfile.mkdtemp(prefix='card-demo-')\n"
-        f"inputs = {inputs!r}\nrule = {spec['rule']!r}\n"
+        f"rule = {spec['rule']!r}\n"
     )
     nb["cells"][1]["source"] = start.splitlines(True)
     nb["cells"][-2]["source"] = [
         "## 実機での ADB 公開\n",
         "以下は実環境用の関数定義です。クラウドの run では接続情報を解決し、この関数を呼び出します。",
     ]
-    nb["cells"][-1]["source"] = inspect.getsource(publish.publish).splitlines(True)
+    nb["cells"][-1]["source"] = publish_source().splitlines(True)
     import json
 
     dest = directory / "card.ipynb"

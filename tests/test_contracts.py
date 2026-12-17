@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from change_rule import amend
 from pipeline.cloud import checked_plan, execute
@@ -50,19 +51,58 @@ class Contracts(unittest.TestCase):
         cfg = dict(
             bucket="demo",
             namespace="sample",
-            object_endpoint="https://example.invalid",
             dsn="tls",
             credential_name="test_loader",
             credential_key="key",
             unused_password="secret-marker",
             **self.spec,
         )
-        nb = render(cfg, "abc", ["raw/normal"])
+        nb = render(cfg, "abc", "normal")
         self.assertNotIn("secret-marker", json.dumps(nb))
         for cell in nb["cells"]:
             if cell["cell_type"] == "code":
                 compile("".join(cell["source"]), cell["id"], "exec")
-        self.assertEqual([c["cell_type"] for c in nb["cells"]], ["markdown", "code"] * 5)
+        self.assertEqual([c["cell_type"] for c in nb["cells"]], ["markdown", "code"] * 6)
+
+    def test_cloud_generation_is_deferred(self):
+        from pipeline.spec import snapshot_id
+        from scenarios import card_velocity
+
+        cfg = dict(bucket="demo", namespace="sample", dsn="tls", credential_name="loader", credential_key="key")
+        with patch.object(card_velocity, "datasets", side_effect=AssertionError("PC で原本を生成")):
+            version = snapshot_id(self.spec, "burst")
+            self.assertNotEqual(version, snapshot_id(self.spec, "normal"))
+            nb = card_velocity.render(cfg, version, "burst", self.spec)
+        code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+        self.assertIn("originals = datasets(", code)
+        self.assertIn('.write.format("jdbc")', code)
+        self.assertNotIn("TEST-BURST-0000", code)
+        self.assertNotIn("copy_data", code.lower())
+        self.assertNotIn("/transfer", code)
+
+    def test_publish_transaction(self):
+        from pipeline.publish import publish
+
+        for failure in (False, True):
+            spark = MagicMock()
+            conn = spark._jvm.oracle.jdbc.OracleDriver.return_value.connect.return_value
+            call = conn.prepareCall.return_value
+            cfg = dict(dsn="tls", credential_name="loader", credential_key="key")
+            with patch("pipeline.publish.stage_gold", return_value=(0, 0)) as stage:
+                if failure:
+                    call.execute.side_effect = RuntimeError("rejected")
+                    with self.assertRaisesRegex(RuntimeError, "rejected"):
+                        publish(spark, MagicMock(), cfg, "gold", "snapshot")
+                    conn.rollback.assert_called_once()
+                    conn.commit.assert_not_called()
+                else:
+                    publish(spark, MagicMock(), cfg, "gold", "snapshot")
+                    conn.commit.assert_called_once()
+                    conn.rollback.assert_not_called()
+                call.setString.assert_any_call(1, stage.call_args.args[2])
+                call.setInt.assert_any_call(3, 0)
+                call.setInt.assert_any_call(4, 0)
+                conn.close.assert_called_once()
 
     def test_destructive_plan_and_unconfirmed_alloy(self):
         with self.assertRaises(ValueError):

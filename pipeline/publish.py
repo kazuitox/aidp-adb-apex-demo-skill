@@ -1,63 +1,71 @@
-"""この関数のソースを最終 Notebook セルに埋め込む。"""
+"""最終 Notebook セルに埋め込む Spark JDBC 公開処理。"""
 
 
-def publish(spark, aidputils, cfg, gold_path, storage_path, https_path, snapshot_id):
-    import uuid
-
+def stage_gold(spark, gold_path, batch, options):
     from pyspark.sql import functions as F
 
+    detail = spark.read.parquet(gold_path + "/evidence")
+    totals = spark.read.parquet(gold_path + "/alerts").withColumnRenamed("total_yen", "amount_yen")
+    counts = totals.count(), detail.count()
+    combined = detail.withColumn("kind", F.lit("E")).unionByName(
+        totals.withColumn("kind", F.lit("A")), allowMissingColumns=True
+    )
+    # Oracle の引用符付き列名と既存テーブルの大文字列名を一致させる。
+    columns = ["batch_id", "kind", "alert_id", "txn_id", "card_id", "event_sec", "amount_yen", "txn_count"]
+    payload = combined.withColumn("batch_id", F.lit(batch)).select(
+        *[F.col(c).alias(c.upper()) for c in columns]
+    )
+    # 空の Gold でも同じ JDBC 経路を検証する。P 行は公開対象外。
+    probe = spark.range(1).select(
+        F.lit(batch).alias("BATCH_ID"), F.lit("P").alias("KIND"),
+        F.lit("-").alias("ALERT_ID"), F.lit("-").alias("CARD_ID"),
+    )
+    # JDBC ドライバーによって文字列の NULL を CLOB としてバインドするため、
+    # 公開に使わない文字列列だけに固定値を指定する。
+    staged = payload.unionByName(probe, allowMissingColumns=True)
+    (
+        staged.withColumn(
+            "TXN_ID", F.when(F.col("KIND") == "E", F.col("TXN_ID")).otherwise(F.lit("-"))
+        )
+        .write.format("jdbc")
+        .options(**options)
+        .option("dbtable", "DEMO_STAGE")
+        .option("numPartitions", "1")
+        .option("batchsize", "1000")
+        .mode("append")
+        .save()
+    )
+    return counts
+
+
+def publish(spark, aidputils, cfg, gold_path, snapshot_id):
+    import uuid
+
     batch = uuid.uuid4().hex
-    password = aidputils.secrets.get(name=cfg["credential_name"], key=cfg["credential_key"])
+    options = {
+        "url": "jdbc:oracle:thin:@" + cfg["dsn"],
+        "driver": "oracle.jdbc.OracleDriver",
+        "user": "CARD_DEMO",
+        "password": aidputils.secrets.get(name=cfg["credential_name"], key=cfg["credential_key"]),
+    }
     jvm = spark._jvm
     props = jvm.java.util.Properties()
-    props.setProperty("user", "CARD_DEMO")
-    props.setProperty("password", password)
-    conn = jvm.oracle.jdbc.OracleDriver().connect("jdbc:oracle:thin:@" + cfg["dsn"], props)
-    conn.setAutoCommit(False)
-    columns = ["batch_id", "kind", "alert_id", "txn_id", "card_id", "event_sec", "amount_yen", "txn_count"]
-
-    def copy(frame, folder):
-        frame.coalesce(1).write.mode("errorifexists").parquet(storage_path + "/" + folder)
-        stmt = conn.prepareCall(
-            "begin dbms_cloud.copy_data(table_name=>'DEMO_STAGE',"
-            "credential_name=>'OCI$RESOURCE_PRINCIPAL',file_uri_list=>?,"
-            "format=>json_object('type' value 'parquet')); end;"
-        )
-        try:
-            stmt.setString(1, https_path + "/" + folder + "/part-*.parquet")
-            stmt.execute()
-        finally:
-            stmt.close()
-
+    for key in ("user", "password"):
+        props.setProperty(key, options[key])
+    conn = jvm.oracle.jdbc.OracleDriver().connect(options["url"], props)
     try:
-        detail = spark.read.parquet(gold_path + "/evidence").withColumn("kind", F.lit("E"))
-        totals = (
-            spark.read.parquet(gold_path + "/alerts")
-            .withColumnRenamed("total_yen", "amount_yen")
-            .withColumn("kind", F.lit("A"))
-        )
-        combined = detail.unionByName(totals, allowMissingColumns=True).withColumn("batch_id", F.lit(batch))
-        payload = combined.select(*columns)
-        # 一行だけの実ファイルで認証・経路・Parquet 型対応を同時に確かめる。
-        probe = spark.createDataFrame([(batch, "P", "probe", "probe", "probe", 0, 0, 0)], payload.schema)
-        copy(probe, batch + "/probe")
-        check = conn.prepareStatement("select count(*) from demo_stage where batch_id=? and kind='P'")
-        check.setString(1, batch)
-        rows = check.executeQuery()
-        rows.next()
-        if rows.getInt(1) != 1:
-            raise ValueError("Parquet 転送試験で1行を確認できません")
-        check.close()
-        n_alerts, n_rows = totals.count(), detail.count()
-        if n_alerts or n_rows:
-            copy(payload, batch + "/data")
+        conn.setAutoCommit(False)
+        # Spark は別接続でステージングを確定する。公開処理はこのバッチのみ参照する。
+        n_alerts, n_rows = stage_gold(spark, gold_path, batch, options)
         call = conn.prepareCall("begin demo_publish(?,?,?,?); end;")
-        call.setString(1, batch)
-        call.setString(2, snapshot_id)
-        call.setInt(3, n_alerts)
-        call.setInt(4, n_rows)
-        call.execute()
-        call.close()
+        try:
+            call.setString(1, batch)
+            call.setString(2, snapshot_id)
+            call.setInt(3, n_alerts)
+            call.setInt(4, n_rows)
+            call.execute()
+        finally:
+            call.close()
         conn.commit()
         print("ADB 公開完了", snapshot_id, "アラート", n_alerts, "根拠", n_rows)
     except Exception:

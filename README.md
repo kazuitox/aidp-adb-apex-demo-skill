@@ -12,12 +12,24 @@ Codex でこのフォルダを開き、`$aidp-demo` に続けて、どんなデ�
 
 ## カード決済デモの処理の流れ
 
+**AIDP でテストデータを生成し、Gold を Spark JDBC で ADB に直接書き込みます。** クラウド実行では PC に原本や Gold を中継しません。PC は構築、ジョブの開始・監視、APEX の配備と画面確認を担当します。
+
+```text
+AIDP Notebook   合成データ生成 → Bronze → Silver → Gold
+                    └── 原本と各層を Object Storage に保存
+                                                  ↓ Spark JDBC
+ADB             DEMO_STAGE → DEMO_PUBLISH → 集計・明細テーブル → APEX
+```
+
+
 |段階|処理と保存先|確認できるもの|
 |---|---|---|
-|原本|仕様から再生成する JSON Lines を専用の非公開バケットへ格納|架空の取引 ID、カード ID、UTC 時刻、円建て金額|
+|原本|AIDP 内で仕様から JSON Lines を再生成し、専用バケットの runs/実行ID/raw/ に保存|架空の取引 ID、カード ID、UTC 時刻、円建て金額|
 |Bronze → Silver|AIDP Spark が原文・出所を保存し、日時とカード ID を正規化。完全重複は除去、矛盾した同一 ID はエラー|カード別件数、入力ファイル|
 |Gold|同じカードの時間窓を走査し、根拠が重なる窓を統合。集計と明細を Parquet に保存|アラート、件数、合計金額、構成取引|
-|ADB → APEX|最終 Notebook が同一経路で一行の Parquet を試験転送。成功後に実データを staging へ COPY_DATA し、集計・明細・受領記録を1トランザクションで入替|APEX の件数、調査候補と根拠。ログイン後の表示と ADB を照合|
+|ADB → APEX|Gold と確認用1行を JDBC で DEMO_STAGE に追加。ADB が件数・金額を確認し、集計・明細・受領記録を1トランザクションで入替|APEX の件数、調査候補と根拠。ログイン後の表示と ADB を照合|
+
+ADB 用のバケット読取ポリシーや動的グループは不要です。AIDP には専用バケットの読書きと、ドライバー・ワーカーから ADB への TLS 接続が必要です。0件のときも確認用の行で接続と書き込みを検証します。失敗時に PC 経由の転送に切り替える処理はありません。
 
 ## ローカルで検知条件を確かめる
 
@@ -56,9 +68,11 @@ python demo.py run --env env/oci.local.json --scenario burst
 python demo.py run --env env/oci.local.json --scenario burst --spec /tmp/card-four-min.json
 ```
 
+ジョブ送信後は AIDP が ADB 公開まで実行します。端末を切断した場合は `resume` でジョブの結果確認と APEX 配備・検証を続けます。
+
 初回は AIDP の専用インスタンス・既定ワークスペースの作成後に Credential Store を確認します。登録が必要な場合は CLI が対象名と再開方法を表示します。`resume` は接続先と実リソースを再確認し、中断時の仕様・シナリオで続けます。`status` は保存状態を表示します。
 
-実行結果は既定で `~/.local/state/aidp-demo/<環境>/<demo_id>/` に保存します。各回の `result-*.json` に画面 URL、ログイン名、期待値、実測値、確認した根拠 ID、画面画像の場所が入ります。画面では DEMO_VIEWER でログインし、「アラート件数」「調査候補」「根拠となる取引」を順に見せます。調査候補のアラート ID をクリックすると、そのアラートの根拠取引に絞り込めます。
+実行結果は既定で `~/.local/state/aidp-demo/<環境>/<demo_id>/` に保存します。各回の `result-*.json` に画面 URL、ログイン名、期待値、実測値、根拠の件数、画面画像の場所が入ります。画面では DEMO_VIEWER でログインし、「アラート件数」「調査候補」「根拠となる取引」を順に見せます。調査候補のアラート ID をクリックすると、そのアラートの根拠取引に絞り込めます。
 
 ## OCI Alloy と検証状況
 
