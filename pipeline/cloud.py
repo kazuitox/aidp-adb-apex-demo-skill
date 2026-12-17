@@ -8,6 +8,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from .resource_manager import KINDS, TF_KEYS, Manager, bundle, config_hash, fingerprint, require_approval
+from .slides import write_slides
 from .spec import ROOT, adapter, digest, read, snapshot_id
 from .workbench import Workbench, compute_config
 
@@ -43,6 +44,7 @@ GUIDE = {
     "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は CARD_DEMO の Vault シークレットと同じものです。実行ユーザーに利用権限を付与してください。",
     "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
     "画面": "SQLCL_BIN を対応版に設定し、対象 ADB の CARD_DEMO ワークスペース、アプリの配備権限を確認してください。",
+    "説明資料": "検証画像と進捗フォルダの書き込み権限を確認してください。",
     "画面検証": "DEMO_VIEWER の Vault 資格情報、利用者 の HTTPS 接続経路と Chromium を確認してください。python -m playwright install chromium でブラウザーを準備した後、resume を実行します。",
     "照合": "対象 DB の DEMO_RECEIPT とアプリの解析スキーマを確認してください。受領した snapshot と入力が一致する必要があります。",
 }
@@ -274,6 +276,20 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     business.verify_screen(report, viewer, screenshot)
     report.update(
         verified="ADB・APEX メタデータ・ログイン後の件数と根拠明細を照合", screenshot=str(screenshot)
+    )
+    done()
+    stage("説明資料")
+    compute = state["approved_compute"]
+    sizing = compute["driverConfig"]["driverShapeConfig"]
+    environment = {
+        "region": cfg["region"], "demo_id": cfg["demo_id"],
+        "compute_count": adb.compute_count, "storage_gb": adb.data_storage_size_in_gbs,
+        "compute": (f'Spark {compute["clusterRuntimeConfig"]["sparkVersion"]} ｜ Driver・Worker 各1台'
+                    f'（各 {sizing["ocpus"]} OCPU・{sizing["memoryInGBs"]} GB）'),
+    }
+    report["slides"] = write_slides(
+        folder / ("slides-" + state["run_token"] + ".html"), spec, scenario, report,
+        environment=environment, screenshot=screenshot,
     )
     done()
     persist(folder / ("result-" + state["run_token"] + ".json"), report)

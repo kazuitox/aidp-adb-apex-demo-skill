@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title ｜ $scope</title>
+<style>
+:root{--ink:#122c43;--muted:#465e72;--line:#cddbe4;--teal:#006863;--mint:#e4f3ef;--pale:#f2f7fa;color:var(--ink);font:17px/1.55 system-ui,"Hiragino Sans",Meiryo,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#eaf0f4}main{max-width:1390px;margin:auto;padding:2vh 2vw 80px}
+section{background:white;padding:3% 4% 2%;border:1px solid var(--line);border-radius:16px;min-height:min(54vw,83vh);display:flex;flex-direction:column;gap:1.2em;box-shadow:0 10px 32px #102d4410}
+[hidden]{display:none}h2,h3,p,figure{margin:0}h2{font-size:clamp(1.5rem,3vw,2.35rem);line-height:1.32;letter-spacing:-.025em;margin:.16em 0}
+h3{font-size:1em}header b,small,footer,figcaption{font-size:.82em}header b,.metrics strong,.steps h3{color:var(--teal)}
+p,small,figcaption{color:var(--muted)}article,figure,.zone,.question{border:1px solid var(--line);border-radius:10px;padding:1em;min-width:0;overflow-wrap:anywhere}
+article{background:white}article p{font-size:.92em;margin-top:.3em}.grid,.metrics,.steps,.flow,.map{display:grid;gap:1em}
+.grid,.metrics{grid-template-columns:repeat(3,1fr)}.question{border-left:5px solid var(--teal);background:var(--mint);padding:1.2em}
+.metrics strong{font-size:2.1em;display:block;margin:.12em 0}.metrics article{border-top:4px solid var(--teal)}
+footer{margin-top:auto;border-top:1px solid var(--line);padding-top:1em;color:var(--muted);display:flex;justify-content:space-between;gap:1em}
+.zone{background:var(--pale);display:grid;gap:1em}.map{grid-template-columns:1fr 12% 1fr 8% 1fr;align-items:stretch;text-align:center}
+.map article{display:flex;flex-direction:column;justify-content:center;padding:1.4em .65em}.map h3{font-size:1.2em}
+.bridge{align-self:center;color:var(--teal);font-size:.86em;font-weight:700}.bridge:after{content:'⟶';font-size:2em;display:block}
+.both:after{content:'↔'}.map .aidp{background:var(--mint);border-color:#92bdb4}.levels{display:flex;justify-content:center;gap:.3em;margin-top:1em;flex-wrap:wrap}
+.levels span{background:white;border:1px solid var(--line);border-radius:5px;padding:.35em;font-size:.82em}
+.row{display:flex;align-items:center;gap:1em;flex-wrap:wrap}.row b{color:var(--teal)}
+.icon{width:3em;height:3em;margin:0 auto .7em;fill:none;stroke:var(--teal);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.flow{font-size:clamp(13px,1.16vw,16px);grid-template-columns:1.12fr 3fr 2.06fr;gap:1.65em}
+.resource{background:var(--pale);border:1px solid #adc5d5;border-radius:12px;padding:.65em;display:flex;flex-direction:column;gap:.55em;position:relative;min-width:0}
+.resource h3{text-align:center;font-size:1.12em}
+.resource.aidp{background:var(--mint);border-color:#92bdb4;color:var(--teal)}
+.resource.adb{background:#edf0fa;border-color:#adbddd}
+.resource>div{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:1.05em;flex:1;color:var(--ink)}
+.flow article{position:relative;border-top:4px solid var(--teal);display:flex;flex-direction:column;padding:.7em .6em;gap:.45em}
+.aidp article:first-child{border-top-color:#a06543}.aidp article:nth-child(2){border-top-color:#768ba0}.aidp article:nth-child(3){border-top-color:#c18b24}
+.adb article{border-top-color:#496592}
+.resource:not(:last-child):after,.flow article:not(:last-child):after{content:'→';position:absolute;top:48%;left:100%;font-weight:bold;color:var(--teal);width:1.1em;text-align:center}
+.resource:not(:last-child):after{font-size:1.5em}
+.flow h4{margin:0;font-size:1.15em}.flow p{min-height:4.6em}.flow strong{white-space:pre-line;color:var(--teal);font-size:1.03em}
+.flow small{margin-top:auto;border-top:1px solid var(--line);padding-top:.65em}.screen{display:grid;grid-template-columns:1.75fr 1fr;gap:1em}
+figure{background:var(--pale);text-align:center;padding:.65em;display:grid;align-content:center}img{width:100%;max-height:48vh;object-fit:contain}figcaption{margin-top:.5em}
+.steps{counter-reset:step;align-content:center}.steps h3:before{counter-increment:step;content:counter(step);background:var(--teal);color:white;border-radius:50%;display:inline-grid;place-items:center;width:1.7em;height:1.7em;margin-right:.5em}
+.preview{text-align:left}.preview>h3{background:var(--ink);color:white;padding:.8em}.preview article{border-radius:0;padding:.68em 1em}
+nav{position:fixed;bottom:0;left:0;right:0;background:#f7fafc;border-top:1px solid var(--line);display:flex;justify-content:center;align-items:center;gap:.6em;padding:.55em}
+button,select{font:inherit;color:inherit;border:1px solid #9cb3c2;border-radius:6px;background:white;padding:.35em .75em;cursor:pointer}
+button:disabled{opacity:.4}#next{background:var(--teal);color:white}select{max-width:40vw}
+@media screen and (max-width:1000px){:root{font-size:15px}.flow{grid-template-columns:1fr;font-size:1em}.resource:not(:last-child):after{content:'↓';top:100%;left:48%;line-height:1.1}.flow p{min-height:0}}
+@media screen and (max-width:720px){ .resource>div{grid-auto-flow:row}.flow article:not(:last-child):after{line-height:1}main{padding:8px 8px 85px}.flow,.map,.grid,.metrics,.screen{grid-template-columns:1fr}.bridge:after,.flow article:not(:last-child):after{content:'↓';position:static;font-size:1.2em}.flow p{min-height:0}.flow article:not(:last-child):after{position:absolute;top:100%;left:48%}nav{font-size:12px;gap:4px}button,select{padding:.5em}.row{gap:.4em}section{padding:20px}}
+@media print{@page{size:13.333in 7.5in;margin:0}body{background:white;print-color-adjust:exact}nav{display:none}main{padding:0;max-width:none}section,section[hidden]{display:flex;break-after:page;min-height:7.48in;border:0;box-shadow:none;border-radius:0;font-size:16px}section:last-child{break-after:auto}img{max-height:4.6in}}
+</style>
+<main>
+<section id="s1">
+<header><b>デモシナリオ</b><h2>$title</h2><p>$lead</p></header>
+<div class="grid"><article><h3>誰が</h3><p>$audience</p></article><article><h3>何を見て</h3><p>$observation</p></article><article><h3>何を判断するか</h3><p>$decision</p></article></div>
+<div class="metrics">$metrics</div>
+<div class="question"><b>判断のポイント</b>　$focus</div>
+<footer><span>$source ｜ 合成データ</span><span>01 / 04</span></footer></section>
+<section id="s2">
+<header><b>環境構成 ｜ $scope</b><h2>OCI の構成とデータの流れ</h2><p>Resource Manager がデモごとに専用スタックを管理します。PC から Python と SQLcl で初期設定と配備を行います。</p></header>
+<div class="zone"><div class="row"><b>Resource Manager</b><span>Terraform で AIDP・ADB・非公開バケットを作成</span></div>
+<div class="map">
+<article><svg class="icon" viewBox="0 0 48 48"><path d="M6 12l5 28q13 6 26 0l5-28M8 22q16 7 32 0"/><ellipse cx="24" cy="12" rx="18" ry="6"/></svg><h3>Object Storage</h3><p>合成した原本と<br>各層の Parquet を保存</p></article>
+<div class="bridge both">読み書き</div>
+<article class="aidp"><svg class="icon" viewBox="0 0 48 48"><path d="M3 14l21-10 21 10-21 10zM3 23l21 10 21-10M3 32l21 10 21-10"/></svg><h3>AI Data Platform</h3><p>$compute</p><div class="levels"><span>Bronze</span><span>Silver</span><span>Gold</span></div></article>
+<div class="bridge">Spark JDBC</div>
+<article><svg class="icon" viewBox="0 0 48 48"><ellipse cx="24" cy="10" rx="17" ry="6"/><path d="M7 10v27c0 8 34 8 34 0V10M7 23c0 8 34 8 34 0"/></svg><h3>Autonomous Database</h3><p>$database</p><div class="levels"><span>$apex</span></div></article>
+</div><div class="row"><b>認証</b><span>OCI Vault で秘密情報を管理</span><span>／</span><span>AIDP Credential Store から DB 接続情報を取得</span></div></div>
+<footer><span>AIDP がテストデータを生成し、Gold を ADB の実テーブルへ直接書き込みます。</span><span>02 / 04</span></footer></section>
+<section id="s3">
+<header><b>デモ実行時のデータの流れ</b><h2>$flow_title</h2><p>$trace</p></header>
+<div class="flow">
+<div class="resource storage"><h3>Object Storage</h3><div>$storage</div></div>
+<div class="resource aidp"><h3>AIDP</h3><div>$aidp</div></div>
+<div class="resource adb"><h3>ADB</h3><div>$adb</div></div>
+</div>
+<div class="question">同じ入力で再実行すると、ADB は検証を通った集計と明細を一緒に入れ替えます。</div>
+<footer><span>$scope</span><span>03 / 04</span></footer></section>
+<section id="s4">
+<header><b>$screen_label</b><h2>$screen_title</h2><p>$outcome</p></header>
+<div class="screen"><figure>$screen<figcaption>$caption</figcaption></figure><div class="steps">$steps</div></div>
+<footer><span>$scope ｜ 合成データ</span><span>04 / 04</span></footer></section>
+</main>
+<nav aria-label="スライド操作"><button id="prev">← 前</button><select id="jump" aria-label="ページ"></select><output aria-live="polite"></output><button id="next">次 →</button><button id="print">印刷</button></nav>
+<script>
+const slides = [...document.querySelectorAll('section')], jump = document.querySelector('select');
+const prev = document.querySelector('#prev'), next = document.querySelector('#next');
+slides.forEach((s,i)=>jump.add(new Option((i+1)+'　'+s.querySelector('h2').textContent,i)));
+const save = document.querySelector('#save');
+if (save) save.href = save.querySelector('img').src;
+function show(){
+  const n = Math.max(0,slides.findIndex(s=>'#'+s.id===location.hash));
+  slides.forEach((s,i)=>s.hidden=i!==n);
+  jump.selectedIndex=n;
+  document.querySelector('output').textContent=(n+1)+' / '+slides.length;
+  prev.disabled=n===0; next.disabled=n===slides.length-1;
+  window.scrollTo(0,0);
+}
+function go(i){if(slides[i])location.hash=slides[i].id}
+prev.onclick=()=>go(jump.selectedIndex-1);
+next.onclick=()=>go(jump.selectedIndex+1);
+jump.onchange=()=>go(jump.selectedIndex);
+document.querySelector('#print').onclick=()=>window.print();
+addEventListener('hashchange',show);
+addEventListener('keydown',e=>{
+  if(e.target===jump)return;
+  if(e.key==='ArrowRight')next.click();
+  if(e.key==='ArrowLeft')prev.click();
+});
+show();
+</script></html>

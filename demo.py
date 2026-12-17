@@ -48,6 +48,10 @@ def main():
             result = business.local_run(spec, args.scenario, args.state.resolve() / "local", spark)
         finally:
             spark.stop()
+        from pipeline.slides import write_slides
+
+        path = args.state.resolve() / "local" / result["snapshot"] / "slides.html"
+        result["slides"] = write_slides(path, spec, args.scenario, result)
     else:
         from pipeline.cloud import execute
 
