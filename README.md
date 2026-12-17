@@ -61,16 +61,36 @@ python -m unittest discover -s tests -v
 
 ## OCI に構築する
 
-1. [運用手順](docs/operations.md) の権限と経路を確認します。`env/oci.json` を非公開の環境ファイルにコピーし、対象コンパートメント、namespace、許可 CIDR、Vault secret の OCID を記入します。リージョンを変えたら両サービスの endpoint も合わせます。
-2. Terraform 1.6 以降（1.x）、OCI API キーのプロファイル、SQLcl、Chromium を準備します。`SQLCL_BIN` と `TERRAFORM_BIN` で CLI の場所を指定できます。Python の環境で `python -m playwright install chromium` を実行します。
-3. 次の順で進めます。`plan` は対象・作成予定の3リソース・実行時の課金範囲を返します。利用者 がその内容を確認して作成を依頼した後に `apply` を使います。
+1. [運用手順](docs/operations.md) の権限と経路を確認します。`env/oci.json` を非公開の環境ファイルにコピーし、利用者と確認したリージョン・コンパートメントの OCID、namespace、許可 CIDR、Vault secret の OCID を記入します。リージョンを変えたら両サービスの endpoint も合わせます。
+2. **1デモにつき Resource Manager の専用スタックを1件**作ります。新規デモは固有の `demo_id`（小文字英字で始まる英小文字・数字4〜12文字）を使います。AIDP、ADB、非公開バケットを新規作成し、同じデモの再実行時には同じ環境を使います。既存資産の利用を指定された場合は先に対象を確認します。CLI は既存スタックを自動で取り込みません。
+3. PC に OCI API キーのプロファイル、Python 環境、SQLcl、Chromium を準備します。`SQLCL_BIN` で SQLcl の場所を指定できます。`python -m playwright install chromium` でブラウザーを準備します。Terraform の実行と state の管理は Resource Manager、AIDP と APEX の設定は PC の Python と SQLcl が担当します。
+
+### 作成を承認する
+
+初回は次の各段階で結果を利用者に見せ、許可を得てから次のコマンドへ進みます。コードは直前の出力の「承認コード」に置き換えてください。Codex に依頼した場合、許可を受けた Codex がコードを入力します。
 
 ```sh
 cp env/oci.json env/oci.local.json
 # 対象値を記入後
 python demo.py doctor --env env/oci.local.json
 python demo.py plan --env env/oci.local.json
-python demo.py apply --env env/oci.local.json
+```
+
+リージョン、コンパートメント、デモ名を確認し、専用スタックの作成を許可したら、次のコマンドで Terraform Plan を取得します。作成済みスタックの再計画は `plan` だけで実行できます。
+
+```sh
+python demo.py plan --env env/oci.local.json --approve STACK_CODE
+```
+
+デモを実現できる最小構成を選び、Plan に表示されたリソース名、CPU・メモリ・容量・台数・自動拡張、後続の Compute と APEX、課金範囲を確認します。構築の承認後に、その Plan を適用します。変更時は再計画して承認を得ます。
+
+```sh
+python demo.py apply --env env/oci.local.json --approve PLAN_CODE
+```
+
+### デモを実行する
+
+```sh
 python demo.py run --env env/oci.local.json --scenario normal
 python demo.py run --env env/oci.local.json --scenario burst
 python demo.py run --env env/oci.local.json --scenario burst
@@ -82,6 +102,22 @@ python demo.py run --env env/oci.local.json --scenario burst --spec /tmp/card-fo
 初回は AIDP の専用インスタンス・既定ワークスペースの作成後に Credential Store を確認します。登録が必要な場合は CLI が対象名と再開方法を表示します。`resume` は接続先と実リソースを再確認し、中断時の仕様・シナリオで続けます。`status` は保存状態を表示します。
 
 実行結果は既定で `~/.local/state/aidp-demo/<環境>/<demo_id>/` に保存します。各回の `result-*.json` に画面 URL、ログイン名、期待値、実測値、根拠の件数、画面画像の場所が入ります。画面では DEMO_VIEWER でログインし、「アラート件数」「調査候補」「根拠となる取引」を順に見せます。調査候補のアラート ID をクリックすると、そのアラートの根拠取引に絞り込めます。
+
+## デモ終了後に環境を削除する
+
+Codex に「`$aidp-demo` このデモの削除対象を見せてください」と依頼します。CLI では次のコマンドで、専用スタックと各 OCID、AIDP の実行履歴、バケットの件数、削除するデータと維持する資産を確認します。
+
+```sh
+python demo.py destroy-plan --env env/oci.local.json
+```
+
+**専用の ADB と AIDP に保存したデータも削除されます。** 一覧を確認し、利用者が明示的に削除を許可したら、提示された削除用コードを指定します。
+
+```sh
+python demo.py destroy --env env/oci.local.json --approve DELETE_CODE
+```
+
+実行中のデモジョブ停止、登録済みの AIDP 資産とバケット内データの整理、Destroy、削除確認、スタック削除までを順に実行します。中断時は `status` で工程を確認し、表示された `resume` コマンドで再開します。対象に差分があれば、改めて一覧を確認して承認します。[削除と再開の詳細](docs/operations.md#費用と片付け)
 
 ## OCI Alloy と検証状況
 

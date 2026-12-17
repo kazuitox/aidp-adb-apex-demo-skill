@@ -24,6 +24,7 @@ def render(cfg, version, scenario):
         cells.append(content)
 
     prefix = f"oci://{cfg['bucket']}@{cfg['namespace']}/"
+    run_prefix = cfg.get("run_prefix", "preview")
     cell(
         "markdown",
         "# カード決済の調査候補を見つける\n"
@@ -33,9 +34,9 @@ def render(cfg, version, scenario):
     )
     cell(
         "code",
-        "import uuid\nspark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
+        "spark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
         f"snapshot_id = {version!r}\n"
-        f"base = {prefix!r} + 'runs/' + uuid.uuid4().hex\nrule = {rule!r}",
+        f"base = {prefix!r} + 'runs/' + {run_prefix!r}\nrule = {rule!r}",
     )
     cell(
         "markdown",

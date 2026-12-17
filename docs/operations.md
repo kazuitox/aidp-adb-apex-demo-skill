@@ -1,15 +1,25 @@
 # OCI 実行時の担当と操作
 
+## 作成計画と承認
+
+利用者と OCI リージョン、コンパートメント名と OCID、使用プロファイルを確認します。新規デモには固有の `demo_id` を使い、Resource Manager の専用スタックと端末の進捗を分けます。AIDP、ADB、非公開バケット、AIDP Compute、APEX アプリを新規作成します。既存リソースは利用者が明示的に指定した場合に再利用を検討し、対象の識別子と利用権限を確認します。Vault、ネットワーク、コンパートメントなど、管理者が用意する前提環境は作成計画と分けて示します。
+
+デモのデータ量と対象リージョンの提供条件に合わせ、デモが動作する最小構成を選びます。現行の候補は ADB 2 ECPU・20 GB（自動拡張なし）、AIDP Spark のドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）です。ADB の構成は有償 ECPU の公開下限、AIDP の構成は Oracle の公式例に基づきます。対象リージョンで利用できる Shape とサービス制限を確認します。[ADB の構成](https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/autonomous-provision.html) · [AIDP Compute の構成例](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aiwap/quick-start.html)
+
+初回の `plan` で専用スタックの作成先を提示し、許可を得て `plan --approve STACK_CODE` を実行します。Resource Manager の Plan の結果を見せ、作成先、リソース名と仕様、課金範囲について明示的な承認を得てから `apply` と初回 `run` を実行します。対象や構成を変更する場合は再提示します。同じデモの再開や再実行には、そのデモの保存済みリソースを使います。
+
 ## 作成前に揃えるもの
 
 |担当|対象|必要な操作・確認方法|
 |---|---|---|
 |利用者|OCI CLI プロファイル|API キー方式の指定プロファイルを選ぶ。対象を限定し `oci db autonomous-database list --compartment-id "$COMPARTMENT_OCID" --profile DEFAULT --limit 1` で疎通を確認。list の成功は create 権限の証明にはならない|
+|環境管理者|Resource Manager|対象コンパートメントのスタック・ジョブの作成、参照、削除、構成・Plan・state の取得、各サービスの対象リソース作成・参照・削除を許可。state に機密情報が含まれ得るためアクセスを制限|
 |環境管理者|専用コンパートメント、サービス上限|対象に限定して 利用者 に AIDP・ADB・バケット作成・参照、許可する Vault secret の読取を付与。AIDP で workspace、cluster、notebook、job を使えるようにする|
 |環境管理者|Oracle Vault|対象 ADB の ADMIN、解析スキーマ CARD_DEMO、閲覧用 DEMO_VIEWER の3つの独立した強いパスワードを Vault に準備し、Secret OCID を渡す。ADB サービスが ADMIN secret を使えるようにする。テンプレートには値を記入しない|
 |ネットワーク管理者|接続経路|利用者 端末→AIDP/Storage/Vault/ORDS は HTTPS、利用者 端末および AIDP Compute→ADB は接続記述子内の TCPS ポート。両方の許可済み出口 CIDR を指定。専用出口がない環境では workspace のプライベート接続、DNS、ルーティングを先に設計する。全アドレス許可には広げない|
 |環境管理者|専用バケット|AIDP の実行主体に原本・各層の読書きと必要な一覧・削除権限を付与。ADB にバケット読取権限を付ける工程はない|
 |実行者|AIDP Compute|ドライバーとワーカーで Oracle JDBC Thin を利用できること、ADB の SERVER / LOW 接続先を名前解決して TLS 接続できることを確認。Credential Store に CARD_DEMO の資格情報を登録|
+|実行者|片付け|AIDP の実行停止と各資産の削除、バケット内オブジェクト・PAR・未完了アップロードの一覧、デモファイルの削除、ADB・AIDP・バケットの一覧参照権限を確認|
 
 ## 公開と再実行
 
@@ -17,7 +27,7 @@
 
 Spark は集計（A）、明細（E）、確認行（P）を実行固有のバッチ ID で DEMO_STAGE に追加します。DEMO_PUBLISH は P が1件であること、集計・明細の件数と金額を確認し、実テーブルと受領記録をまとめて更新します。0件への更新も同じ手順です。失敗バッチは公開されず、再実行には新しい ID を使います。デモごとに同時実行を避けてください。
 
-既存環境では旧版の実行を完了してから新版で `run` してください。既存の IAM 設定や権限は自動削除しません。JDBC 失敗時は Job Runs の該当セル、ドライバー、許可 CIDR、資格情報、テーブル定義を確認します。PC へのデータ退避は行いません。
+旧ローカル Terraform 環境の操作には元のコードと state を使います。新規スタックには別の `demo_id` を使ってください。既存の IAM 設定や権限は自動削除しません。JDBC 失敗時は Job Runs の該当セル、ドライバー、許可 CIDR、資格情報、テーブル定義を確認します。PC へのデータ退避は行いません。
 
 ## 実際に停止したとき
 
@@ -35,4 +45,14 @@ Terraform が途中で失敗した場合は同じ state から再度 plan を作
 
 課金対象は ADB の 2 ECPU とストレージ 20 GB・バックアップ、AIDP と実行中の計算資源（ドライバーとワーカー各 1 OCPU/16 GB）、Object Storage の保管・要求・転送などです。自動終了の設定はクラスターのアイドル時間30分です。単価・契約枠は OCI または Alloy の対象契約で確認してください。
 
-削除は別操作です。デモの Terraform 作業ディレクトリにある `terraform state list` の3リソースと `terraform output -json` の OCID・バケット名を対象にします。コンパートメントと DemoOwner タグを照合し、Job Run が終了していることを確かめてください。バケットは、この実行が保存した原本、各層、Notebook の実行出力の所有を確認してから個別に削除します。所有を判別できないファイルがあれば保持してください。空バケットを確認後にこの state で `terraform plan -destroy -out=remove.tfplan` を表示し、対象の確認と削除の明示指示を受けてから適用します。バケットを強制的に空にする設定、コンパートメントの一括削除はありません。既存の Vault・IAM・ネットワークはこの state に含まれません。実行終了後も ADB やバケットを残した期間の料金は別途発生します。
+### 削除の流れ
+
+1. `destroy-plan` は読み取り専用です。端末の進捗、スタック OCID、Terraform 構成と変数、state、実リソースの OCID・コンパートメント・タグ（`DemoOwner` と `DemoInstance`）を照合します。デモ専用 AIDP と ADB は配下の全データを含めて削除します。共用データを置かないでください。
+2. 一覧と削除後に残るものを提示して許可を得ます。`destroy --approve DELETE_CODE` は同じ対象を再照合し、記録した Job Run のキャンセルと終了確認、Job・Notebook・Compute の整理を行います。アプリ、スキーマ、ワークスペース、専用の資格情報は親サービスの削除対象に含みます。
+3. 専用バケットでは既知の `runs/<実行ID>/` 以下の原本・各層を ETag 条件付きで削除します。未登録のファイル、変更、バージョン管理、レプリケーション、未完了アップロード、事前認証済みリクエストがある場合は停止します。所有者を確認し、差分がある場合は再度 `destroy-plan` で承認を得ます。
+4. 空のバケットと対象を確認し、Resource Manager の Destroy を実行します。成功後に state と各サービスの一覧で削除を確認し、最後にスタックを削除して一覧で確認します。Plan だけのスタックは Apply 履歴がないことを確認し、スタックのみ削除します。
+5. 削除を確認できない場合はスタックを保持します。`status` と Resource Manager のジョブログで失敗原因を確認します。通信中断時は同じ環境・仕様・進捗で `resume` し、保存したジョブ ID を追跡します。部分削除で対象が変わった場合は残存分を再提示します。実行中には他の端末やコンソールから同じスタックを変更しないでください。
+
+対象外は既存の Vault・IAM・ネットワーク、他のスタック、端末の進捗や画面画像です。進捗は削除確認が終わるまで同じ `--state` に保持します。ローカルに Terraform state を保存せず、構成 ZIP には `main.tf` と `.terraform.lock.hcl` のみを含めます。削除完了までは残存リソースの料金が発生します。
+
+[Resource Manager の Destroy](https://docs.oracle.com/en-us/iaas/Content/ResourceManager/Tasks/create-job-destroy.htm) · [バケットの削除条件](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets_topic-To_delete_a_bucket.htm)

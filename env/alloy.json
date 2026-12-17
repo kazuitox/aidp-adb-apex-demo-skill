@@ -21,6 +21,20 @@
       "checked_on": "",
       "alternative": ""
     },
+    "resource_manager": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
+    "cleanup": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
     "storage": {
       "mode": "",
       "status": "未確認",

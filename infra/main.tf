@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.6.0, < 2.0.0"
+  required_version = ">= 1.5.0, < 2.0.0"
   required_providers {
     oci = {
       source  = "oracle/oci"
@@ -8,7 +8,7 @@ terraform {
   }
 }
 variable "region" { type = string }
-variable "profile" { type = string }
+variable "demo_instance" { type = string }
 variable "compartment_id" { type = string }
 variable "namespace" { type = string }
 variable "demo_id" {
@@ -27,11 +27,10 @@ variable "allowed_clients" {
   }
 }
 provider "oci" {
-  region              = var.region
-  config_file_profile = var.profile
+  region = var.region
 }
 locals {
-  tags = { DemoOwner = var.demo_id }
+  tags = { DemoOwner = var.demo_id, DemoInstance = var.demo_instance }
 }
 resource "oci_objectstorage_bucket" "demo" {
   compartment_id = var.compartment_id

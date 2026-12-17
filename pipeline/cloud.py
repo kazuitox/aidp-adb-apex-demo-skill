@@ -1,41 +1,42 @@
 import base64
 import fcntl
 import json
-import os
 import re
 import shlex
-import shutil
-import subprocess
 import sys
 import uuid
 from urllib.parse import urlsplit
 
+from .resource_manager import KINDS, TF_KEYS, Manager, bundle, config_hash, fingerprint, require_approval
 from .spec import ROOT, adapter, digest, read, snapshot_id
-from .workbench import Workbench
+from .workbench import Workbench, compute_config
 
-TF_KEYS = (
-    "region",
-    "profile",
-    "demo_id",
-    "compartment_id",
-    "namespace",
-    "admin_secret_id",
-    "allowed_clients",
-)
-ADDRESSES = {
-    "oci_ai_data_platform_ai_data_platform.demo",
-    "oci_database_autonomous_database.demo",
-    "oci_objectstorage_bucket.demo",
+CONFIG_KEYS = (*TF_KEYS, "profile")
+ADDRESSES = {kind + ".demo" for kind in KINDS}
+PLAN_FIELDS = {
+    "oci_ai_data_platform_ai_data_platform.demo": (
+        "display_name", "default_workspace_name", "is_enable_ai_feature",
+    ),
+    "oci_database_autonomous_database.demo": (
+        "display_name", "db_workload", "compute_model", "compute_count", "data_storage_size_in_gb",
+        "is_auto_scaling_enabled", "is_auto_scaling_for_storage_enabled", "license_model",
+    ),
+    "oci_objectstorage_bucket.demo": ("name", "access_type"),
 }
 COST = (
-    "ADB 2 ECPU・20 GB（自動拡張なし）、AIDP インスタンス、Spark ドライバーとワーカー各1台"
-    "（各1 OCPU・16 GB、アイドル30分で停止）、非公開バケットの容量・リクエスト・転送、"
-    "自動バックアップ。契約単価と起動時間で変動します。"
+    "ADB の計算・ストレージ・バックアップ、AIDP インスタンスと Spark の稼働、"
+    "Object Storage の保管・リクエスト・転送。契約単価と起動時間で変動します。"
 )
 GUIDE = {
+    "削除前確認": "Stack の OCID、所有タグ、Terraform state と削除計画を照合し、差分があれば destroy-plan を再実行してください。",
+    "AIDP整理": "対象ワークスペースの Job Runs、Notebook・Compute の削除権限を確認してください。",
+    "バケット整理": "実行履歴、オブジェクトの変更、未完了アップロードと保持規則を確認してください。差分は destroy-plan で再提示します。",
+    "Destroy": "Resource Manager の Destroy ジョブログと残存リソースを確認してください。対象変更時は destroy-plan を再実行します。",
+    "削除確認": "Terraform state、対象サービスの参照権限と削除状態を確認してください。",
+    "スタック削除": "Stack の状態・削除権限を確認し、同じ進捗から再開してください。",
     "設定": "環境 JSON に表示された不足項目を設定してください。対象の秘密値は Vault に置き、OCID のみ指定します。",
-    "基盤計画": "infra の Terraform 設定、対象コンパートメントでの参照権限、リージョンと CLI を確認してください。",
-    "基盤作成": "同じ対象の Terraform state と実リソースを照合してください。途中失敗時は plan を再生成し差分を確認後に apply します。",
+    "基盤計画": "Resource Manager のスタック・ジョブ権限、Terraform と OCI Provider の対応版、リージョンを確認してください。",
+    "基盤作成": "Resource Manager のジョブと実リソースを照合してください。失敗時は plan を再生成し差分を確認後に apply します。",
     "接続": "利用者 端末から ADB の TLS ポート、AIDP API と Vault の HTTPS へ到達できるか確認してください。Vault の3つの Secret Bundle の読取権限も確認してください。",
     "スキーマ": "ADB の ADMIN 権限、CARD_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
     "計算環境": "Workbench で既定ワークスペースの利用権限、Compute の作成権限・Shape・サービス制限を確認してください。",
@@ -61,55 +62,97 @@ def checked_plan(changes):
             raise ValueError("対象外・置換・変更・削除を含む計画です。自動適用を停止しました")
 
 
-def terraform(directory, *args):
-    proc = subprocess.run(
-        [os.environ.get("TERRAFORM_BIN", "terraform"), *args], cwd=directory, text=True, capture_output=True
-    )
-    if proc.returncode:
-        # tfvars は識別子のみ。診断の本文はローカル端末にだけ表示。
-        print(proc.stderr, file=sys.stderr)
-        raise RuntimeError("terraform " + args[0] + " が失敗しました")
-    return proc.stdout
-
-
 def require(cfg, keys):
     missing = [k for k in keys if not cfg.get(k)]
     if missing:
         raise ValueError("未設定: " + ", ".join(missing))
 
 
-def provisioning(action, cfg, folder, state, save):
-    require(cfg, TF_KEYS)
-    target = {k: cfg[k] for k in TF_KEYS}
-    stamp = digest(json.dumps(target, sort_keys=True).encode())
-    directory = folder / "terraform"
-    directory.mkdir(exist_ok=True)
-    if action == "plan":
-        shutil.copy2(ROOT / "infra/main.tf", directory / "main.tf")
-        shutil.copy2(ROOT / "infra/.terraform.lock.hcl", directory / ".terraform.lock.hcl")
-        persist(directory / "demo.tfvars.json", target)
-        terraform(directory, "init", "-input=false", "-lockfile=readonly")
-        terraform(directory, "plan", "-input=false", "-var-file=demo.tfvars.json", "-out=demo.tfplan")
-        changes = json.loads(terraform(directory, "show", "-json", "demo.tfplan"))["resource_changes"]
-        checked_plan(changes)
-        state["plan"] = {"target": stamp, "sha256": digest((directory / "demo.tfplan").read_bytes())}
-        save()
-        return {
-            "対象": target,
-            "作成計画": {x["address"]: x["change"]["actions"] for x in changes},
-            "課金範囲": COST,
+def creation_summary(cfg, changes):
+    resources = {}
+    for item in changes:
+        address = item["address"]
+        if address not in PLAN_FIELDS or item["mode"] != "managed":
+            continue
+        change = item["change"]
+        resources[address] = {
+            "操作": change["actions"],
+            "仕様": {k: change["after"][k] for k in PLAN_FIELDS[address] if k in change["after"]},
         }
+    return {
+        "対象": {k: cfg[k] for k in ("platform", "region", "compartment_id", "profile", "demo_id")},
+        "基盤リソース": resources,
+        "構築時の追加項目": {
+            "AIDP Compute": compute_config(cfg),
+            "AIDP 実行設定": ["ノートブック", "ジョブ"],
+            "ADB / APEX": ["解析スキーマ", "ワークスペース", "デモアプリ"],
+        },
+        "課金範囲": COST,
+    }
+
+
+def provisioning(action, cfg, folder, state, save, approval=None):
+    require(cfg, (*CONFIG_KEYS, "shape", "spark_version", "aidp_endpoint"))
+    if (folder / "terraform" / "terraform.tfstate").exists() or (
+        not state.get("instance") and (state.get("approved_compute") or state.get("plan"))
+    ):
+        raise ValueError("旧ローカル Terraform 環境です。新規スタックには別の demo_id を指定してください")
+    if action == "plan":
+        state.setdefault("instance", uuid.uuid4().hex)
+        if not state.get("stack_id"):
+            code = fingerprint([cfg, state["instance"], config_hash(bundle())])[:16]
+            if not approval:
+                state["stack_approval"] = code
+                save()
+                return {
+                    "対象": {k: cfg[k] for k in ("region", "compartment_id", "profile", "demo_id")},
+                    "操作": "専用 Resource Manager スタックを1件作成し、Plan を実行",
+                    "作成候補": list(KINDS),
+                    "課金範囲": COST,
+                    "承認コード": code,
+                    "次の操作": "スタック作成の許可後に plan --approve を実行。基盤作成は別途承認",
+                }
+            require_approval(code, approval)
+            require_approval(state.get("stack_approval"), approval)
+        state.pop("plan", None)
+        save()
+    if not state.get("instance"):
+        raise ValueError("専用スタックの plan が必要です")
+    stamp = fingerprint(cfg)
     if action == "apply":
         plan = state.get("plan", {})
-        if plan.get("target") != stamp or plan.get("sha256") != digest(
-            (directory / "demo.tfplan").read_bytes()
-        ):
+        if plan.get("target") != stamp or plan.get("compute") != compute_config(cfg):
             raise ValueError("対象と一致する保存済み plan が必要です")
-        print(f"{cfg['platform']} / {cfg['region']} / {cfg['compartment_id']} / {cfg['demo_id']}\n{COST}")
-        terraform(directory, "apply", "-input=false", "demo.tfplan")
-        state.pop("plan", None)
-    outputs = json.loads(terraform(directory, "output", "-json"))
-    return {k: outputs[k]["value"] for k in ("aidp", "adb", "bucket", "apex_url")}
+        require_approval(plan.get("approval"), approval)
+    manager = Manager(cfg, state, save)
+    if action == "plan":
+        job_id, changes = manager.plan()
+        state.pop("orm_job")
+        save()
+        checked_plan(changes)
+        if {c["address"] for c in changes if c["mode"] == "managed"} != ADDRESSES:
+            raise ValueError("計画にデモ用の3リソースが揃っていません")
+        summary = creation_summary(cfg, changes)
+        code = fingerprint([manager.stack, job_id, stamp, summary])[:16]
+        state["plan"] = {"target": stamp, "compute": compute_config(cfg), "approval": code, "id": job_id}
+        save()
+        return dict(summary, Stack=manager.stack, Plan=job_id, 承認コード=code)
+    if action == "apply":
+        manager.check()
+        state["apply_started"] = True
+        save()
+        state["apply_job"] = manager.job("APPLY", plan["id"])
+        state["approved_endpoint"] = cfg["aidp_endpoint"]
+        state["approved_compute"] = plan["compute"]
+        save()
+    if not state.get("apply_job"):
+        raise ValueError("承認済みの Apply が必要です")
+    outputs = manager.outputs()
+    if action == "apply":
+        state["resource_ids"] = manager.resource_ids
+        state.pop("orm_job")
+        state.pop("plan")
+    return outputs
 
 
 def clients(cfg):
@@ -137,7 +180,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     require(
         cfg,
         (
-            *TF_KEYS,
+            *CONFIG_KEYS,
             "aidp_endpoint",
             "loader_secret_id",
             "viewer_secret_id",
@@ -151,6 +194,11 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     if (url.scheme != "https" or not url.hostname or url.username
             or url.query or url.fragment or url.path.strip("/")):
         raise ValueError("HTTPS エンドポイントが必要です: aidp_endpoint")
+    if state.get("approved_endpoint") != cfg["aidp_endpoint"]:
+        raise ValueError("承認時と AIDP 接続先が異なります")
+    proposed_compute = compute_config(cfg)
+    if state.get("approved_compute") != proposed_compute:
+        raise ValueError("承認時と Compute 構成が異なります。新しい plan を提示して承認を得てください")
     stage("接続")
     infra = provisioning("outputs", cfg, folder, state, save)
     cfg = dict(cfg, **infra, template=spec["template"])
@@ -159,6 +207,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     if (
         adb.compartment_id != cfg["compartment_id"]
         or (adb.freeform_tags or {}).get("DemoOwner") != cfg["demo_id"]
+        or (adb.freeform_tags or {}).get("DemoInstance") != state["instance"]
     ):
         raise ValueError("ADB の所有タグまたはコンパートメントが一致しません")
     tls = [
@@ -180,8 +229,6 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     release, wid = business.prepare_database(cfg, admin, loader, viewer)
     done()
     version = snapshot_id(spec, scenario)
-    notebook = business.render(cfg, version, scenario, spec)
-    persist(folder / (spec["template"] + ".ipynb"), notebook)
     wb = Workbench(cfg, infra["aidp"], signer)
     stage("転送認証")
     if not wb.select("/credentials", "displayName", cfg["credential_name"]):
@@ -194,7 +241,12 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     done()
     stage("ノートブック")
     state.setdefault("run_token", uuid.uuid4().hex)
+    if state["run_token"] not in state.setdefault("runs", []):
+        state["runs"].append(state["run_token"])
+    cfg["run_prefix"] = state["run_token"]
     save()
+    notebook = business.render(cfg, version, scenario, spec)
+    persist(folder / (spec["template"] + ".ipynb"), notebook)
     run_id = wb.submit(notebook, cluster, version, state, save)
     done()
     stage("画面")
@@ -262,6 +314,8 @@ def execute(args, spec):
 
         if args.action == "status":
             return state
+        if state.get("deleted"):
+            raise ValueError("削除済みです。新しいデモには別の demo_id を使用してください")
         action = args.action
         scenario = args.scenario
         if action == "resume":
@@ -272,7 +326,22 @@ def execute(args, spec):
             if state.get("spec_hash") != digest(json.dumps(spec, sort_keys=True).encode()):
                 raise ValueError("保存した仕様と異なります。再開時は元の --spec を指定してください")
         else:
-            if state.get("pending_run") or state.get("run_token"):
+            if state.get("deletion", {}).get("destroy_job") and action != "destroy":
+                raise ValueError("削除結果の確認を resume してください")
+            if state.get("orm_job"):
+                raise ValueError("進行中の Resource Manager ジョブを resume してください")
+            if state.get("cleanup_started") and action not in ("destroy-plan", "destroy"):
+                raise ValueError("削除処理を再開してください")
+            if action in ("apply", "destroy") or (action == "plan" and getattr(args, "approve", None)):
+                key = "plan" if action == "apply" else "deletion"
+                code = state.get("stack_approval") if action == "plan" else state.get(key, {}).get("approval")
+                require_approval(code, getattr(args, "approve", None))
+                state["authorization"] = args.approve
+            else:
+                state.pop("authorization", None)
+            if action not in ("destroy-plan", "destroy"):
+                state.pop("deletion", None)
+            if action not in ("destroy-plan", "destroy") and state.get("pending_run"):
                 raise ValueError("前回のランを resume で照合してください")
             state.update(
                 action=action,
@@ -282,7 +351,7 @@ def execute(args, spec):
             )
         stage("設定")
         try:
-            if not cfg.get("compartment_id"):
+            if not cfg.get("region") or not cfg.get("compartment_id"):
                 state["stage"] = "ヒアリングで作成先を確認"
                 state.pop("pause", None)
                 save()
@@ -290,20 +359,43 @@ def execute(args, spec):
                     "状態": state["stage"],
                     "プロファイル": cfg.get("profile"),
                     "進められる工程": "業務ヒアリング、仕様保存、Notebook 生成、ローカル検証",
-                    "再開方法": "案件の作成先が決まったら環境設定を更新し、同じ --env と --spec で resume を実行",
+                    "再開方法": "リージョンとコンパートメントが決まったら環境設定を更新し、同じ --env と --spec で resume を実行",
                 }
-            require(cfg, TF_KEYS)
+            if action in ("destroy-plan", "destroy"):
+                require(cfg, ("demo_id", "namespace", "profile", "aidp_endpoint"))
+            else:
+                require(cfg, CONFIG_KEYS)
             binding = [cfg[k] for k in ("region", "compartment_id", "namespace", "demo_id")]
             if state.get("target", binding) != binding:
                 raise ValueError("保存先は別の対象に紐付いています。別の --state を指定してください")
             state["target"] = binding
             done()
-            if action in ("plan", "apply"):
+            if action in ("destroy-plan", "destroy"):
+                from .cleanup import destroy, preview
+
+                stage("削除前確認")
+                if not state.get("stack_id"):
+                    raise ValueError("このデモが作成したスタックの記録がありません")
+                if state.get("workspace") and state.get("approved_endpoint") != cfg["aidp_endpoint"]:
+                    raise ValueError("AIDP 接続先が作成時と異なります")
+                manager = Manager(cfg, state, save)
+                if action == "destroy-plan":
+                    result = preview(manager)
+                else:
+                    def cleanup_stage(label):
+                        if state["stage"] != label:
+                            done()
+                            stage(label)
+
+                    result = destroy(manager, state.get("authorization"), cleanup_stage)
+                done()
+            elif action in ("plan", "apply"):
                 stage("基盤計画" if action == "plan" else "基盤作成")
-                result = provisioning(action, cfg, folder, state, save)
+                result = provisioning(action, cfg, folder, state, save, state.get("authorization"))
                 done()
             else:
                 result = real_run(cfg, spec, scenario, folder, state, stage, done, save)
+            state.pop("authorization", None)
             state.update(action=None, last_result=result, stage="完了")
             state.pop("pause", None)
             save()

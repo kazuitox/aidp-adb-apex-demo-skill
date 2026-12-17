@@ -1,0 +1,198 @@
+import json
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+from types import SimpleNamespace as Item
+from unittest.mock import patch
+
+from pipeline.cloud import execute
+from pipeline.resource_manager import KINDS, bundle, config_hash
+from pipeline.spec import ROOT, read, specification
+
+
+def response(data):
+    return Item(data=data, headers={"etag": "stack-etag"})
+
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enter(tempfile.TemporaryDirectory()))
+        self.cfg = dict(read(ROOT / "env/oci.json"), compartment_id="compartment", namespace="ns",
+                        allowed_clients=["192.0.2.1/32"], admin_secret_id="secret")
+        self.env = self.root / "env.json"
+        self.env.write_text(json.dumps(self.cfg))
+        self.spec = specification(ROOT / "specs/card.json")
+        self.progress = self.root / "oci/carddemo/progress.json"
+        self.enter(patch("oci.config.from_file", return_value={}))
+        self.rm = self.enter(patch("oci.resource_manager.ResourceManagerClient")).return_value
+        self.ai = self.enter(patch("oci.ai_data_platform.AiDataPlatformClient")).return_value
+        self.db = self.enter(patch("oci.database.DatabaseClient")).return_value
+        self.store = self.enter(patch("oci.object_storage.ObjectStorageClient")).return_value
+        self.stack = None
+        self.rm.list_stacks.side_effect = lambda **kw: response([self.stack] if self.stack else [])
+        self.rm.create_stack.side_effect = self.create
+        self.rm.get_stack.side_effect = lambda key: response(self.stack)
+        self.rm.get_stack_tf_config.return_value = response(Item(content=bundle()))
+        self.rm.delete_stack.side_effect = self.remove
+        self.rm.create_job.side_effect = self.job
+        self.rm.get_job.side_effect = lambda key: response(
+            Item(id=key, operation=key, stack_id="stack", lifecycle_state="SUCCEEDED")
+        )
+        changes = [{"address": name + ".demo", "mode": "managed",
+                    "change": {"actions": ["create"], "after": {}}} for name in KINDS]
+        self.rm.get_job_tf_plan.return_value = response(Item(content=json.dumps({"resource_changes": changes})))
+        self.rm.get_stack_tf_state.side_effect = lambda key: response(Item(content=json.dumps(self.tf)))
+        self.events = []
+        self.files = {}
+        self.store.list_objects.side_effect = lambda *args, **kw: response(Item(
+            objects=[Item(name=k, etag=v) for k, v in self.files.items()], next_start_with=None))
+        self.store.delete_object.side_effect = self.remove_object
+        self.store.list_multipart_uploads.return_value = response([])
+        self.store.list_preauthenticated_requests.return_value = response([])
+        self.store.list_buckets.return_value = response([])
+        self.ai.list_ai_data_platforms.return_value = response(Item(items=[]))
+        self.db.list_autonomous_databases.return_value = response([])
+
+    def enter(self, context):
+        result = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        return result
+
+    def create(self, details, **kwargs):
+        self.stack = Item(id="stack", lifecycle_state="ACTIVE", compartment_id="compartment",
+                          display_name="carddemo", freeform_tags=details.freeform_tags, variables=details.variables)
+        attrs = dict(compartment_id="compartment", freeform_tags=details.freeform_tags,
+                     name="carddemo-demo", namespace="ns", bucket_id="bucket")
+        self.tf = {
+            "version": 4,
+            "resources": [{"mode": "managed", "type": kind, "name": "demo",
+                           "instances": [{"attributes": dict(attrs, id=key)}]} for kind, key in KINDS.items()],
+            "outputs": {key: {"value": key} for key in ("bucket", "aidp", "adb", "apex_url")},
+        }
+        self.tf["outputs"]["bucket"]["value"] = "carddemo-demo"
+        self.ai.get_ai_data_platform.return_value = response(Item(id="aidp", **attrs))
+        self.db.get_autonomous_database.return_value = response(Item(id="adb", **attrs))
+        self.store.get_bucket.return_value = response(Item(
+            id="bucket", versioning="Disabled", replication_enabled=False, **attrs))
+        return response(self.stack)
+
+    def job(self, request, **kwargs):
+        detail = request.job_operation_details
+        self.events.append(detail.operation)
+        if detail.operation == "APPLY":
+            self.assertEqual(detail.execution_plan_job_id, "PLAN")
+        if detail.operation == "DESTROY":
+            self.assertFalse(self.files)
+            self.tf["resources"] = []
+        return response(Item(id=detail.operation))
+
+    def remove(self, key, if_match):
+        self.assertEqual((key, if_match), ("stack", "stack-etag"))
+        self.events.append("DELETE STACK")
+        self.stack = None
+
+    def remove_object(self, ns, bucket, key, if_match):
+        self.assertEqual(self.files.pop(key), if_match)
+        self.events.append("DELETE OBJECT")
+
+    def cli(self, action, approve=None):
+        return execute(Namespace(action=action, env=str(self.env), spec=str(ROOT / "specs/card.json"),
+                                 state=self.root, scenario="normal", approve=approve), self.spec)
+
+    def setup_demo(self):
+        initial = self.cli("plan")["承認コード"]
+        self.rm.create_stack.assert_not_called()
+        code = self.cli("plan", initial)["承認コード"]
+        with self.assertRaises(ValueError):
+            self.cli("apply", "invalid")
+        self.cli("apply", code)
+        state = read(self.progress)
+        state["runs"] = ["run1"]
+        self.progress.write_text(json.dumps(state))
+        self.files["runs/run1/gold/part.parquet"] = "etag"
+
+    def test_lifecycle(self):
+        self.setup_demo()
+        plan = self.cli("destroy-plan")
+        self.assertEqual(self.events, ["PLAN", "APPLY"])
+        with self.assertRaises(ValueError):
+            self.cli("destroy")
+        self.assertEqual(self.cli("destroy", plan["承認コード"])["Stack削除済み"], "stack")
+        self.assertEqual(self.events, ["PLAN", "APPLY", "DELETE OBJECT", "DESTROY", "DELETE STACK"])
+        self.assertEqual(self.rm.create_stack.call_count, 1)
+        self.assertTrue(self.cli("status")["deleted"])
+
+    def test_changed_object_and_foreign_object(self):
+        self.setup_demo()
+        code = self.cli("destroy-plan")["承認コード"]
+        self.files["runs/run1/gold/part.parquet"] = "changed"
+        with self.assertRaises(SystemExit):
+            self.cli("destroy", code)
+        self.files["unrelated"] = "other"
+        with self.assertRaises(SystemExit):
+            self.cli("destroy-plan")
+        self.assertEqual(self.events, ["PLAN", "APPLY"])
+
+    def test_other_stack_resource(self):
+        self.setup_demo()
+        self.tf["resources"].append(dict(self.tf["resources"][0], name="foreign"))
+        with self.assertRaises(SystemExit):
+            self.cli("destroy-plan")
+        self.rm.delete_stack.assert_not_called()
+
+    def test_recheck_before_stack_removal(self):
+        self.setup_demo()
+        code = self.cli("destroy-plan")["承認コード"]
+        self.db.list_autonomous_databases.side_effect = RuntimeError("permission")
+        with self.assertRaises(SystemExit):
+            self.cli("destroy", code)
+        self.rm.delete_stack.assert_not_called()
+        self.db.list_autonomous_databases.side_effect = None
+        self.cli("resume")
+        self.assertEqual(self.events.count("DESTROY"), 1)
+        self.assertEqual(self.events[-1], "DELETE STACK")
+
+    def test_immutable_zip(self):
+        self.assertEqual(config_hash(bundle()), config_hash(bundle()))
+        self.assertNotIn(b"env/oci.local", bundle())
+
+    def test_cancel_before_data_cleanup(self):
+        self.setup_demo()
+        state = read(self.progress)
+        state.update(workspace="ws", pending_run="run-key", cluster="compute", jobs={"nb": "key"},
+                     notebooks=["/Workspace/nb.ipynb"])
+        self.progress.write_text(json.dumps(state))
+        code = self.cli("destroy-plan")["承認コード"]
+        with patch("pipeline.cleanup.Workbench") as workbench, patch("oci.signer.Signer"):
+            with patch("oci.config.from_file", return_value=dict(
+                tenancy="t", user="u", fingerprint="f", key_file="test"
+            )):
+                statuses = iter(["RUNNING", "CANCELED"])
+
+                def api(method, path, *args):
+                    if method == "GET":
+                        return {"state": {"status": next(statuses)}}
+                    self.events.append(method + " " + path)
+
+                workbench.return_value.api.side_effect = api
+                self.cli("destroy", code)
+        self.assertEqual(self.events[2], "POST /workspaces/ws/jobRuns/run-key/actions/cancel")
+        self.assertIn("DELETE /workspaces/ws/jobs/key", self.events)
+        self.assertEqual(self.events[-4:], ["DELETE /workspaces/ws/clusters/compute", "DELETE OBJECT",
+                                            "DESTROY", "DELETE STACK"])
+
+    def test_plan_only_stack(self):
+        initial = self.cli("plan")["承認コード"]
+        self.cli("plan", initial)
+        self.rm.list_jobs.return_value = response([Item(operation="PLAN")])
+        plan = self.cli("destroy-plan")
+        self.cli("destroy", plan["承認コード"])
+        self.assertEqual(self.events, ["PLAN", "DELETE STACK"])
+
+    def test_wrong_owner(self):
+        self.setup_demo()
+        self.ai.get_ai_data_platform.return_value.data.freeform_tags = {}
+        with self.assertRaises(SystemExit):
+            self.cli("destroy-plan")
+        self.assertEqual(self.events, ["PLAN", "APPLY"])

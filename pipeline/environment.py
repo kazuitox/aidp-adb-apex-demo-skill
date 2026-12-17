@@ -20,6 +20,10 @@ def alloy_ready(cfg, action):
     needed = (STEPS[action],) if action in STEPS else ("infra",) if action in ("plan", "apply") else ()
     if action == "ノートブック":
         needed = ("storage", "transfer")
+    if action in ("基盤計画", "基盤作成", "接続"):
+        needed = ("infra", "resource_manager")
+    if action in ("削除前確認", "AIDP整理", "バケット整理", "Destroy", "削除確認", "スタック削除"):
+        needed = ("resource_manager", "cleanup")
     pending = []
     for step in needed:
         entry = cfg.get("procedures", {}).get(step, {})

@@ -104,6 +104,49 @@ class Contracts(unittest.TestCase):
                 call.setInt.assert_any_call(4, 0)
                 conn.close.assert_called_once()
 
+    def test_plan_shows_specs_and_rejects_changed_compute(self):
+        from pipeline.cloud import provisioning
+
+        cfg = dict(
+            json.loads((ROOT / "env/oci.json").read_text()),
+            compartment_id="demo-compartment",
+            namespace="demo-namespace",
+            admin_secret_id="demo-secret",
+            allowed_clients=["192.0.2.1/32"],
+        )
+        change = {
+            "mode": "managed",
+            "address": "oci_database_autonomous_database.demo",
+            "change": {
+                "actions": ["create"],
+                "after": {"compute_count": 2, "data_storage_size_in_gb": 20, "secret_id": "demo-secret"},
+            },
+        }
+
+        with tempfile.TemporaryDirectory() as directory, patch("pipeline.cloud.Manager") as factory:
+            state = {}
+            folder = Path(directory)
+            manager = factory.return_value
+            manager.stack = "demo-stack"
+            manager.plan.return_value = ("plan-job", [
+                change, dict(change, address="oci_objectstorage_bucket.demo"),
+                dict(change, address="oci_ai_data_platform_ai_data_platform.demo"),
+            ])
+            preview = provisioning("plan", cfg, folder, state, lambda: None)
+            factory.assert_not_called()
+            state["orm_job"] = {"operation": "PLAN", "id": "plan-job"}
+            summary = provisioning("plan", cfg, folder, state, lambda: None, preview["承認コード"])
+            self.assertEqual(summary["対象"]["region"], cfg["region"])
+            self.assertEqual(summary["対象"]["compartment_id"], cfg["compartment_id"])
+            self.assertEqual(summary["基盤リソース"][change["address"]]["仕様"], {
+                "compute_count": 2, "data_storage_size_in_gb": 20,
+            })
+            self.assertEqual(summary["構築時の追加項目"]["AIDP Compute"]["workerConfig"]["maxWorkerCount"], 1)
+            self.assertNotIn("demo-secret", json.dumps(summary))
+            with self.assertRaisesRegex(ValueError, "保存済み plan"):
+                provisioning("apply", dict(cfg, shape="different"), folder, state, lambda: None, summary["承認コード"])
+            manager.job.assert_not_called()
+
     def test_destructive_plan_and_unconfirmed_alloy(self):
         with self.assertRaises(ValueError):
             checked_plan(

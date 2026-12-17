@@ -4,6 +4,29 @@ import time
 from urllib.parse import quote
 
 
+def compute_config(cfg):
+    shape = cfg["shape"]
+    sizing = {"ocpus": 1, "memoryInGBs": 16}
+    return {
+        "displayName": cfg["demo_id"],
+        "driverConfig": {"driverShape": shape, "driverShapeConfig": sizing},
+        "workerConfig": {
+            "workerShape": shape,
+            "workerShapeConfig": sizing,
+            "minWorkerCount": 1,
+            "maxWorkerCount": 1,
+        },
+        "clusterRuntimeConfig": {
+            "type": "SPARK",
+            "sparkVersion": cfg["spark_version"],
+            "sparkAdvancedConfigurations": {},
+            "sparkEnvVariables": {},
+            "initScripts": [],
+        },
+        "autoTerminationMinutes": 30,
+    }
+
+
 class APIError(RuntimeError):
     def __init__(self, method, path, response):
         self.status = response.status_code
@@ -56,34 +79,17 @@ class Workbench:
         ws = self.select("/workspaces", "displayName", name)
         if not ws:
             raise RuntimeError("Terraform が作成した既定ワークスペースを取得できません")
+        if state.get("workspace", ws["key"]) != ws["key"]:
+            raise ValueError("保存済みの Workspace と一致しません")
+        state["workspace"] = ws["key"]
+        save()
         self.ws = "/workspaces/" + ws["key"]
         path = self.ws + "/clusters"
         cluster = self.select(path, "displayName", name)
+        if cluster and state.get("cluster") != cluster["key"]:
+            raise ValueError("未登録の同名 Compute を検出しました")
         if not cluster:
-            shape = self.cfg["shape"]
-            sizing = {"ocpus": 1, "memoryInGBs": 16}
-            cluster = self.api(
-                "POST",
-                path,
-                {
-                    "displayName": name,
-                    "driverConfig": {"driverShape": shape, "driverShapeConfig": sizing},
-                    "workerConfig": {
-                        "workerShape": shape,
-                        "workerShapeConfig": sizing,
-                        "minWorkerCount": 1,
-                        "maxWorkerCount": 1,
-                    },
-                    "clusterRuntimeConfig": {
-                        "type": "SPARK",
-                        "sparkVersion": self.cfg["spark_version"],
-                        "sparkAdvancedConfigurations": {},
-                        "sparkEnvVariables": {},
-                        "initScripts": [],
-                    },
-                    "autoTerminationMinutes": 30,
-                },
-            )
+            cluster = self.api("POST", path, compute_config(self.cfg))
         state["cluster"] = cluster["key"]
         save()
         for _ in range(180):
@@ -104,6 +110,8 @@ class Workbench:
 
         try:
             self.api("GET", content_path(path))
+            if path not in state.get("notebooks", []):
+                raise ValueError("未登録の同名 Notebook を検出しました")
         except APIError as exc:
             if exc.status != 404:
                 raise
@@ -118,6 +126,10 @@ class Workbench:
                 state["notebook_temp"] = temp
                 save()
             self.api("PATCH", content_path(temp), {"path": path})
+            if path not in state.setdefault("notebooks", []):
+                state["notebooks"].append(path)
+            state.pop("notebook_temp", None)
+            save()
         self.api(
             "PUT",
             content_path(path),
@@ -146,8 +158,13 @@ class Workbench:
                 "description": "AIDP デモ",
                 "maxConcurrentRuns": 1,
             }
+            known = state.setdefault("jobs", {})
+            if job and known.get(name) != job["key"]:
+                raise ValueError("未登録の同名 Job を検出しました")
             if not job:
                 job = self.api("POST", jobs, description)
+                known[name] = job["key"]
+                save()
             task = {
                 "type": "NOTEBOOK_TASK",
                 "taskKey": "demo",
