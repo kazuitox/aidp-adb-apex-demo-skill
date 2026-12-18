@@ -10,7 +10,7 @@ from .spec import ROOT, digest
 from .workbench import compute_config
 
 FILES = ("main.tf", ".terraform.lock.hcl")
-TF_KEYS = ("region", "demo_id", "compartment_id", "namespace", "admin_secret_id", "allowed_clients")
+TF_KEYS = ("region", "demo_id", "compartment_id", "namespace", "allowed_clients")
 KINDS = {
     "oci_ai_data_platform_ai_data_platform": "aidp",
     "oci_database_autonomous_database": "adb",
@@ -70,10 +70,22 @@ def wait_until(check, message, attempts=180):
     raise RuntimeError(message + "。resume で再確認してください")
 
 
-def identities(manager, tf):
+def inspect_state(manager, tf):
+    admin = None
     result = {}
     for resource in tf["resources"]:
         if resource["mode"] == "data":
+            continue
+        if resource["type"] == "random_password":
+            if (admin is not None or resource.get("module") or resource["name"] != "admin"
+                    or len(resource["instances"]) != 1):
+                raise ValueError("想定外のパスワードリソースです")
+            item = resource["instances"][0]
+            attrs = item["attributes"]
+            if ("index_key" in item or attrs.get("keepers") != {"instance": manager.state["instance"]}
+                    or not isinstance(attrs.get("result"), str) or not attrs["result"]):
+                raise ValueError("ADMIN の作成記録を照合できません")
+            admin = attrs["result"]
             continue
         kind = KINDS.get(resource["type"])
         if (not kind or kind in result or resource.get("module") or resource["name"] != "demo"
@@ -92,7 +104,12 @@ def identities(manager, tf):
             result[kind] = attributes["id"]
         if not result[kind]:
             raise ValueError("対象 OCID が不明です")
-    return result
+    return result, admin
+
+
+def managed_resources(manager):
+    ids, admin = inspect_state(manager, manager.tf_state())
+    return bool(ids) or admin is not None
 
 
 class Manager:
@@ -208,14 +225,16 @@ class Manager:
         plan = json.loads(self.rm.get_job_tf_plan(job_id, tf_plan_format="JSON").data.content)
         return job_id, plan["resource_changes"]
 
-    def outputs(self):
+    def outputs(self, *, include_admin=False):
         self.check()
         data = self.tf_state()
-        self.resource_ids = identities(self, data)
+        self.resource_ids, admin = inspect_state(self, data)
+        if not admin:
+            raise ValueError("ADMIN の生成記録がありません。旧方式の環境は元の版で管理してください")
         outputs = {k: data["outputs"][k]["value"] for k in ("aidp", "adb", "bucket", "apex_url")}
         if (len(self.resource_ids) != len(KINDS)
                 or self.state.get("resource_ids", self.resource_ids) != self.resource_ids
                 or any(outputs[k] != self.resource_ids[k] for k in ("aidp", "adb"))
                 or outputs["bucket"] != self.name + "-demo"):
             raise ValueError("スタックの出力と作成対象が一致しません")
-        return outputs
+        return (outputs, admin) if include_admin else outputs

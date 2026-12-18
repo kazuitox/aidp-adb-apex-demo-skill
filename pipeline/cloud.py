@@ -1,4 +1,3 @@
-import base64
 import fcntl
 import json
 import re
@@ -7,14 +6,14 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
-from . import agent
+from . import agent, passwords
 from .resource_manager import KINDS, TF_KEYS, Manager, bundle, config_hash, fingerprint, require_approval
 from .slides import write_slides
 from .spec import ROOT, adapter, digest, read, snapshot_id
 from .workbench import Workbench, compute_config
 
 CONFIG_KEYS = (*TF_KEYS, "profile")
-ADDRESSES = {kind + ".demo" for kind in KINDS}
+ADDRESSES = {kind + ".demo" for kind in KINDS} | {"random_password.admin"}
 PLAN_FIELDS = {
     "oci_ai_data_platform_ai_data_platform.demo": (
         "display_name", "default_workspace_name", "is_enable_ai_feature",
@@ -30,6 +29,7 @@ COST = (
     "Object Storage の保管・リクエスト・転送。契約単価と起動時間で変動します。"
 )
 GUIDE = {
+    "端末の資格情報": "構築に使用した OS ユーザーで資格情報ストアのロックを解除し、同じ端末で再開してください。",
     "AI Agent": "対象 Workspace の AI Compute、Volume、モデル権限、CANVAS の検証結果と Deployment の状態を確認してください。",
     "削除前確認": "Stack の OCID、所有タグ、Terraform state と削除計画を照合し、差分があれば destroy-plan を再実行してください。",
     "AIDP整理": "対象ワークスペースの Job Runs、Notebook・Compute の削除権限を確認してください。",
@@ -37,17 +37,17 @@ GUIDE = {
     "Destroy": "Resource Manager の Destroy ジョブログと残存リソースを確認してください。対象変更時は destroy-plan を再実行します。",
     "削除確認": "Terraform state、対象サービスの参照権限と削除状態を確認してください。",
     "スタック削除": "Stack の状態・削除権限を確認し、同じ進捗から再開してください。",
-    "設定": "環境 JSON に表示された不足項目を設定してください。対象の秘密値は Vault に置き、OCID のみ指定します。",
+    "設定": "環境 JSON に表示された不足項目を設定してください。パスワードを環境設定に記載しないでください。",
     "基盤計画": "Resource Manager のスタック・ジョブ権限、Terraform と OCI Provider の対応版、リージョンを確認してください。",
     "基盤作成": "Resource Manager のジョブと実リソースを照合してください。失敗時は plan を再生成し差分を確認後に apply します。",
-    "接続": "利用者 端末から ADB の TLS ポート、AIDP API と Vault の HTTPS へ到達できるか確認してください。Vault の3つの Secret Bundle の読取権限も確認してください。",
+    "接続": "利用者 端末から ADB の TLS ポート、AIDP API への HTTPS 接続と Resource Manager の State 取得権限を確認してください。",
     "スキーマ": "ADB の ADMIN 権限、AIDP_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
     "計算環境": "Workbench で既定ワークスペースの利用権限、Compute の作成権限・Shape・サービス制限を確認してください。",
-    "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は AIDP_DEMO の Vault シークレットと同じものです。実行ユーザーに利用権限を付与してください。",
+    "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は OS 資格情報ストアの対象サービスにある AIDP_DEMO のパスワードと同じものです。実行ユーザーに利用権限を付与してください。",
     "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。直接取込は raw.githubusercontent.com:443 への通信と SHA-256 を確認します。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
     "画面": "SQLCL_BIN を対応版に設定し、対象 ADB の AIDP_DEMO ワークスペース、アプリの配備権限を確認してください。",
     "説明資料": "検証画像と進捗フォルダの書き込み権限を確認してください。",
-    "画面検証": "DEMO_VIEWER の Vault 資格情報、利用者 の HTTPS 接続経路と Chromium を確認してください。python -m playwright install chromium でブラウザーを準備した後、resume を実行します。",
+    "画面検証": "DEMO_VIEWER の OS 保存資格情報、利用者 の HTTPS 接続経路と Chromium を確認してください。python -m playwright install chromium でブラウザーを準備した後、resume を実行します。",
     "照合": "対象 DB の DEMO_RECEIPT とアプリの解析スキーマを確認してください。受領した snapshot と入力が一致する必要があります。",
 }
 
@@ -100,6 +100,7 @@ def creation_summary(cfg, changes):
             "AIDP 実行設定": ["ノートブック", "ジョブ"],
             "ADB / APEX": ["解析スキーマ", "ワークスペース", "デモアプリ"],
         },
+        "認証情報の注意": passwords.WARNING,
         **agent_summary(cfg),
     }
 
@@ -113,7 +114,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
     if action == "plan":
         state.setdefault("instance", uuid.uuid4().hex)
         if not state.get("stack_id"):
-            code = fingerprint([cfg, state["instance"], config_hash(bundle())])[:16]
+            code = fingerprint([cfg, state["instance"], config_hash(bundle()), passwords.WARNING])[:16]
             if not approval:
                 state["stack_approval"] = code
                 save()
@@ -121,6 +122,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
                     "対象": {k: cfg[k] for k in ("region", "compartment_id", "profile", "demo_id")},
                     "操作": "専用 Resource Manager スタックを1件作成し、Plan を実行",
                     "作成候補": list(KINDS),
+                    "認証情報の注意": passwords.WARNING,
                     **agent_summary(cfg),
                     "承認コード": code,
                     "次の操作": "スタック作成の許可後に plan --approve を実行。基盤作成は別途承認",
@@ -131,7 +133,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
         save()
     if not state.get("instance"):
         raise ValueError("専用スタックの plan が必要です")
-    stamp = fingerprint(cfg)
+    stamp = fingerprint([cfg, passwords.WARNING])
     if action == "apply":
         plan = state.get("plan", {})
         if plan.get("target") != stamp or plan.get("compute") != compute_config(cfg):
@@ -144,7 +146,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
         save()
         checked_plan(changes)
         if {c["address"] for c in changes if c["mode"] == "managed"} != ADDRESSES:
-            raise ValueError("計画にデモ用の3リソースが揃っていません")
+            raise ValueError("計画にデモ用の3リソースと ADMIN の生成定義が揃っていません")
         summary = creation_summary(cfg, changes)
         code = fingerprint([manager.stack, job_id, stamp, summary])[:16]
         state["plan"] = {"target": stamp, "compute": compute_config(cfg), "approval": code, "id": job_id}
@@ -161,7 +163,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
         save()
     if not state.get("apply_job"):
         raise ValueError("承認済みの Apply が必要です")
-    outputs = manager.outputs()
+    outputs = manager.outputs(include_admin=action == "outputs")
     if action == "apply":
         state["resource_ids"] = manager.resource_ids
         state.pop("orm_job")
@@ -183,7 +185,6 @@ def clients(cfg):
     )
     return (
         oci.database.DatabaseClient(auth, signer=signer),
-        oci.secrets.SecretsClient(auth, signer=signer),
         signer,
     )
 
@@ -198,8 +199,6 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         (
             *CONFIG_KEYS,
             "aidp_endpoint",
-            "loader_secret_id",
-            "viewer_secret_id",
             "shape",
             "spark_version",
             "credential_name",
@@ -218,9 +217,9 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     if state.get("approved_compute") != proposed_compute:
         raise ValueError("承認時と Compute 構成が異なります。新しい plan を提示して承認を得てください")
     stage("接続")
-    infra = provisioning("outputs", cfg, folder, state, save)
+    infra, admin = provisioning("outputs", cfg, folder, state, save)
     cfg = dict(cfg, **infra, template=spec["template"])
-    db, vault, signer = clients(cfg)
+    db, signer = clients(cfg)
     adb = db.get_autonomous_database(infra["adb"]).data
     if (
         adb.compartment_id != cfg["compartment_id"]
@@ -237,11 +236,9 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         raise RuntimeError("ADB に TLS（SERVER / LOW）の接続記述子がありません")
     cfg["dsn"] = tls[0]
 
-    def secret(key):
-        value = vault.get_secret_bundle(cfg[key]).data.secret_bundle_content.content
-        return base64.b64decode(value, validate=True).decode()
-
-    admin, loader, viewer = [secret(k) for k in ("admin_secret_id", "loader_secret_id", "viewer_secret_id")]
+    done()
+    stage("端末の資格情報")
+    loader, viewer = passwords.prepare(state, save)
     done()
     stage("スキーマ")
     release, wid = business.prepare_database(cfg, admin, loader, viewer)
@@ -251,7 +248,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     stage("転送認証")
     if not wb.select("/credentials", "displayName", cfg["credential_name"]):
         raise ValueError(
-            f"Credential Store に {cfg['credential_name']} がありません。キーは {cfg['credential_key']} です"
+            f"OS 資格情報ストアのサービス名は {passwords.service(state)} です。Credential Store に {cfg['credential_name']} がありません。キーは {cfg['credential_key']} です"
         )
     done()
     stage("計算環境")
@@ -286,6 +283,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         "snapshot": version,
         "run": run_id,
         "apex_version": release,
+        "閲覧用資格情報": {"サービス": passwords.service(state), "アカウント": "DEMO_VIEWER"},
         "screen": f"{base}/ords/f?p={app_id}:1",
         **observations,
         "showcase": spec["showcase"],
@@ -459,6 +457,8 @@ def execute(args, spec):
                 if isinstance(exc, (ValueError, RuntimeError, FileNotFoundError))
                 else type(exc).__name__
             )
+            if step == "端末の資格情報":
+                safe_error = "OS 資格情報ストアへのアクセスまたは照合に失敗しました"
             if hasattr(exc, "status"):
                 safe_error = f"HTTP {exc.status} {getattr(exc, 'code', '')}"
             if hasattr(exc, "args") and exc.args and hasattr(exc.args[0], "full_code"):

@@ -4,7 +4,7 @@
 
 ## 作成前の確認
 
-- デモ専用 ADB を [Autonomous AI Lakehouse 26ai](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/ai-feature-enablement.html) として作り、Gold と APEX にも使用します。Terraform は [DW と API 版名 23ai](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/database/models/oci.database.models.AutonomousDatabaseSummary.html) を指定し、[AIDP に DB と ADMIN 用 Vault Secret の OCID を渡します](https://docs.oracle.com/en-us/iaas/tools/terraform-provider-oci/latest/docs/r/ai_data_platform_ai_data_platform.html)。接続経路、Vault 参照、サービス側の DB 連携権限を確認します。
+- デモ専用 ADB を [Autonomous AI Lakehouse 26ai](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/ai-feature-enablement.html) として作り、Gold と APEX にも使用します。Terraform は [DW と API 版名 23ai](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/database/models/oci.database.models.AutonomousDatabaseSummary.html) を指定し、[AIDP に DB の OCID と自動生成した ADMIN パスワードを渡します](https://docs.oracle.com/en-us/iaas/tools/terraform-provider-oci/latest/docs/r/ai_data_platform_ai_data_platform.html)。ADMIN は Terraform State に保存されます。接続経路、サービス側の DB 連携権限を確認します。
 - 実行者には専用 Workspace で AI Compute、Agent、Deployment の一覧・取得・作成・削除、検証と配備、専用 Volume への書き込みが必要です。モデル利用、ツールが読む表の権限、推論先への通信も確認します。AI Compute は 1 OCPU・16 GB を候補とし、対応 Shape、レプリカ数と時間単価を対象環境で確認します。[AI Compute](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/ai-compute.html)
 - [SQL Tool](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/ai-agent-flows.html) には登録したカタログが必要です。Gold の Parquet パスだけでは参照できません。Volume、カタログ登録、モデル設定、APEX からの認証付き呼び出しは案件別の準備です。OCI Alloy では先に [agent 工程](compatibility.md)の根拠と確認日を記録します。
 

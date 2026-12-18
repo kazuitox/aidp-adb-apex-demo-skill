@@ -1,6 +1,10 @@
 terraform {
   required_version = ">= 1.5.0, < 2.0.0"
   required_providers {
+    random = {
+      source  = "hashicorp/random"
+      version = "= 3.7.2"
+    }
     oci = {
       source  = "oracle/oci"
       version = "~> 8.0"
@@ -22,7 +26,16 @@ variable "demo_id" {
     error_message = "demo_id must contain 4-12 lowercase letters and digits, starting with a letter."
   }
 }
-variable "admin_secret_id" { type = string }
+# ADMIN の値は State に残る。output やスタック変数に含めない。
+resource "random_password" "admin" {
+  length           = 28
+  min_upper        = 2
+  min_lower        = 2
+  min_numeric      = 2
+  min_special      = 2
+  override_special = "_#!"
+  keepers          = { instance = var.demo_instance }
+}
 variable "allowed_clients" {
   type = list(string)
   validation {
@@ -55,19 +68,19 @@ resource "oci_database_autonomous_database" "demo" {
   is_auto_scaling_enabled             = false
   is_auto_scaling_for_storage_enabled = false
   license_model                       = "LICENSE_INCLUDED"
-  secret_id                           = var.admin_secret_id
+  admin_password                      = random_password.admin.result
   whitelisted_ips                     = var.allowed_clients
   is_mtls_connection_required         = false
   freeform_tags                       = local.tags
 }
 resource "oci_ai_data_platform_ai_data_platform" "demo" {
-  compartment_id            = var.compartment_id
-  display_name              = var.demo_id
-  default_workspace_name    = var.demo_id
-  is_enable_ai_feature      = var.enable_agent
-  vector_db_id              = var.enable_agent ? oci_database_autonomous_database.demo.id : null
-  vector_db_admin_secret_id = var.enable_agent ? var.admin_secret_id : null
-  freeform_tags             = local.tags
+  compartment_id         = var.compartment_id
+  display_name           = var.demo_id
+  default_workspace_name = var.demo_id
+  is_enable_ai_feature   = var.enable_agent
+  vector_db_id           = var.enable_agent ? oci_database_autonomous_database.demo.id : null
+  vector_db_admin_cred   = var.enable_agent ? random_password.admin.result : null
+  freeform_tags          = local.tags
 }
 output "aidp" { value = oci_ai_data_platform_ai_data_platform.demo.id }
 output "adb" { value = oci_database_autonomous_database.demo.id }

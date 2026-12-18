@@ -2,8 +2,8 @@
 import uuid
 from urllib.parse import quote
 
-from .resource_manager import KINDS, fingerprint, identities, pages, require_approval, wait_until
-from . import agent
+from .resource_manager import KINDS, fingerprint, inspect_state, managed_resources, pages, require_approval, wait_until
+from . import agent, passwords
 from .workbench import APIError, Workbench
 
 
@@ -53,22 +53,24 @@ def inventory(m):
     if not m.state.get("apply_started"):
         if any(job.operation != "PLAN" for job in pages(m.rm.list_jobs, stack_id=m.stack)):
             raise ValueError("未追跡のジョブがあります。Stack を保持します")
-        return {}, {}
-    ids = identities(m, m.tf_state())
+        return {}, {}, False
+    ids, admin = inspect_state(m, m.tf_state())
     original = m.state.get("resource_ids", {})
     if original and any(original.get(k) != v for k, v in ids.items()):
         raise ValueError("作成時の OCID と一致しません")
     if m.state.get("apply_job") and not m.state.get("cleanup_started") and len(ids) != len(KINDS):
         raise ValueError("Apply 後のリソースが揃っていません。Stack を保持します")
     live(m, ids)
-    return ids, objects(m) if "bucket" in ids else {}
+    return ids, objects(m) if "bucket" in ids else {}, admin is not None
 
 
 def preview(m):
-    ids, files = inventory(m)
+    ids, files, generated = inventory(m)
     state = m.state
     assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp", "agent")}
     plan = {"stack": m.stack, "ids": ids, "objects": files, "assets": assets, "profile": m.cfg["profile"]}
+    plan["generated"] = generated
+    plan["local"] = passwords.targets(state)
     # 部分的に成功した Destroy の再計画でも、最初に確認した OCID を追跡する。
     previous = state.get("deletion", {})
     previous_ids = previous.get("verify_ids", {}) if state.get("cleanup_started") else {}
@@ -85,7 +87,9 @@ def preview(m):
                      "実行ID": state.get("runs", [])} if "bucket" in ids else None,
         "専用AIDP内の全データ・設定と実行履歴": assets if "aidp" in ids else None,
         "専用ADB内の全データ": "スキーマ、テーブル、APEXアプリとユーザーを含む" if "adb" in ids else None,
-        "維持": "既存の Vault・IAM・ネットワーク、他のスタック、端末上の記録",
+        "State の ADMIN 生成記録": generated,
+        "削除する端末の資格情報": plan["local"],
+        "維持": "既存の IAM・ネットワーク、他のスタック、端末上の記録",
         "注意": "削除したデータは復元できません。明示的な許可後に destroy --approve を実行",
         "承認コード": plan["approval"],
     }
@@ -164,14 +168,17 @@ def destroy(m, approval, stage):
     if plan["stack"] != m.stack or plan["profile"] != m.cfg["profile"]:
         raise ValueError("削除計画の Stack が一致しません")
     ids = plan["ids"]
+    if plan.get("local") != passwords.targets(state):
+        raise ValueError("端末の削除対象が変更されました。destroy-plan を再実行してください")
+    generated = plan.get("generated", False)
     if state.get("agent") != plan["assets"].get("agent"):
         raise ValueError("AI の削除対象が変更されました。destroy-plan を再実行してください")
     if any(state.get(k) != v for k, v in plan["assets"].items() if state.get(k) is not None):
         raise ValueError("AIDP の対象が変更されました。destroy-plan から再確認してください")
     if not plan.get("cleaned"):
         stage("削除前確認")
-        current, files = inventory(m)
-        if current != ids or (not plan.get("started") and files != plan["objects"]):
+        current, files, has_admin = inventory(m)
+        if current != ids or has_admin != generated or (not plan.get("started") and files != plan["objects"]):
             raise ValueError("対象が変更されました。destroy-plan から再確認してください")
         plan["started"] = True
         state["cleanup_started"] = True
@@ -190,18 +197,18 @@ def destroy(m, approval, stage):
                 raise ValueError("バケットにデータが残っています")
         plan["cleaned"] = True
         m.save()
-    if ids and not plan.get("destroy_job"):
+    if (ids or generated) and not plan.get("destroy_job"):
         stage("Destroy")
         if not state.get("orm_job", {}).get("id"):
-            current, files = inventory(m)
-            if current != ids or files:
+            current, files, has_admin = inventory(m)
+            if current != ids or has_admin != generated or files:
                 raise ValueError("Destroy 前の再照合に失敗しました。削除対象を再確認してください")
         plan["destroy_job"] = m.job("DESTROY")
         state.pop("orm_job")
         m.save()
     if not plan.get("deleting_stack"):
         stage("削除確認")
-        if state.get("apply_started") and identities(m, m.tf_state()):
+        if state.get("apply_started") and managed_resources(m):
             raise ValueError("Terraform state にリソースが残っています。Stack を保持します")
         wait_until(lambda: released(m, plan["verify_ids"]), "実リソースの削除確認中")
         plan["deleting_stack"] = True
@@ -214,11 +221,14 @@ def destroy(m, approval, stage):
 
     if stack_status() == "ACTIVE":
         etag = m.check()
-        if state.get("apply_started") and identities(m, m.tf_state()):
+        if state.get("apply_started") and managed_resources(m):
             raise ValueError("Stack に新しいリソースがあります")
         if not state.get("apply_started"):
             inventory(m)
         m.rm.delete_stack(m.stack, if_match=etag)
     wait_until(lambda: stack_status() == "DELETED", "Stack 削除確認中")
+    if plan.get("local"):
+        stage("端末の資格情報")
+        passwords.remove(state)
     state["deleted"] = True
     return {"削除確認済み": plan["verify_ids"], "Stack削除済み": m.stack, "Destroy": plan.get("destroy_job")}

@@ -103,6 +103,7 @@ flowchart LR
 | Python 3.9〜3.11 | 構築用スクリプト、OCI Python SDK、Oracle DB ドライバーなどを [requirements.txt](requirements.txt) から導入 |
 | OCI API 署名キーとプロファイル | **必須**。IAM ユーザーに公開鍵を登録し、PC の `~/.oci/config` でプロファイル（例 `DEFAULT`）と秘密鍵の場所を指定 |
 | OCI CLI | **推奨**。`oci setup config` で初期設定、`oci --version` で導入確認。構築処理は Python SDK が同じ設定を読み込むため、設定済みなら CLI 本体は省略可能 |
+| OS の資格情報ストア | 構築時に Python の `keyring` で macOS キーチェーンまたは Linux Secret Service を使用。同じ PC・OS ユーザーで再開・削除します |
 | SQLcl と対応する Java 実行環境 | APEX の検証・配備に使用。対象版の `apex validate` と `apex import` に対応する SQLcl を用意 |
 | Playwright と Chromium | APEX にログインし、表示の照合とスクリーンショットの取得に使用 |
 
@@ -142,9 +143,8 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 | [AIDP](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/iam-policies-oracle-ai-data-platform.html) | `manage ai-data-platforms` | インスタンスの作成・参照・削除 |
 | [ADB](https://docs.oracle.com/en-us/iaas/autonomous-database-serverless/doc/autonomous-database-iam-policies.html) | `manage autonomous-databases` | データベースの作成・接続情報の取得・削除 |
 | [Object Storage](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/objectstoragepolicyreference.htm) | `manage buckets`、オブジェクトの `OBJECT_INSPECT`・`OBJECT_DELETE` | バケットの作成・削除、事前認証リクエストや未完了アップロードの確認、デモファイルの一覧・削除 |
-| [Vault](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/keypolicyreference.htm) | `read secret-bundles` | 指定した3件のパスワードを実行時に取得。保管先で `target.secret.id` により対象を限定 |
 
-**Terraform の state と Vault のシークレットには機密情報が含まれ得ます。** 閲覧だけの参加者には、構築者の IAM 権限や秘密鍵を共有せず、APEX の閲覧用アカウントを使います。
+**Terraform State には ADB の ADMIN パスワードが保存されます。** スタックとジョブの State 読取権限を構築担当者に限定してください。閲覧だけの参加者には、構築者の IAM 権限や秘密鍵を共有せず、APEX の閲覧用アカウントを使います。
 
 ### 管理者と確認すること
 
@@ -152,10 +152,9 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 | --- | --- |
 | OCI 管理者 | リージョン、コンパートメント OCID、Object Storage の namespace、サービス上限。[AIDP サービス用ポリシー](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/iam-policies-oracle-ai-data-platform.html)を利用者の権限とは別に設定 |
 | AIDP 管理者 | 実行者に Workbench のワークスペース、計算環境、Notebook、ジョブの操作と Credential Store の利用を許可。AIDP の実行主体に専用バケットの一覧・読書き・必要な削除を許可 |
-| Vault 管理者 | ADB の `ADMIN`、解析スキーマ `AIDP_DEMO`、閲覧者 `DEMO_VIEWER` の別々のパスワードを用意。利用者にシークレット OCID を渡し、ADB サービスに ADMIN 用シークレットの利用を許可 |
 | ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、AIDP から GitHub へ HTTPS、PC と AIDP から ADB へ TLS。両方の出口 CIDR を確認して接続元を限定 |
 
-[管理者向けの事前準備と接続経路](docs/operations.md#作成前に揃えるもの)も確認してください。上記の IAM・Vault・ネットワーク設定は専用スタックの作成対象に含まれません。
+[管理者向けの事前準備と接続経路](docs/operations.md#作成前に揃えるもの)も確認してください。上記の IAM・ネットワーク設定は専用スタックの作成対象に含まれません。
 
 ## OCI に構築する
 
@@ -193,15 +192,19 @@ $aidp-demo 契約更新リスク管理を OCI に構築したいです。
 
 | 段階 | 利用者が確認すること | 承認後の処理 |
 | --- | --- | --- |
-| 1. スタック作成 | リージョン、コンパートメント、デモ名 | 専用スタックを作成し、Terraform Plan を取得 |
-| 2. 基盤構築 | リソース名、最小構成の仕様、課金範囲、計算環境、APEX | 承認した計画で基盤を作成し、デモを実行 |
+| 1. スタック作成 | リージョン、コンパートメント、デモ名、State を取得できる人 | 専用スタックを作成し、Terraform Plan を取得 |
+| 2. 基盤構築 | リソース名、最小構成の仕様、課金範囲、計算環境、APEX、パスワードの保存先 | 承認した計画で基盤を作成し、デモを実行 |
+
+> **承認前の確認**　OCI Vault は使用しません。Terraform がデモごとに ADB の ADMIN パスワードを生成し、Resource Manager の Terraform State に保存します。スタックや過去のジョブの State を取得できる人はパスワードを読み取れます。接続条件を満たせば DB 管理者として操作できます。両段階の「認証情報の注意」を確認し、State を共有しないでください。
+
+初回の `run` で解析スキーマ `AIDP_DEMO` と APEX 閲覧者 `DEMO_VIEWER` のパスワードを別々に生成し、PC の OS 資格情報ストアに保存します。値はチャットや環境ファイルに記載しません。[資格情報の確認方法](docs/operations.md#資格情報の確認と再開)
 
 原則として AIDP、ADB、非公開バケットを新規作成します。再実行時は同じデモ環境を使います。既存資産の利用を指定された場合は対象を確認します。CLI は既存スタックを自動で取り込みません。
 
 <details>
 <summary>環境設定と承認コマンドを確認する</summary>
 
-`env/oci.json` を非公開の環境ファイルにコピーし、リージョン、コンパートメント OCID、namespace、許可 CIDR、Vault secret の OCID を記入します。リージョン変更時は両サービスの endpoint も合わせてください。既存の設定ファイルは上書きしないでください。
+`env/oci.json` を非公開の環境ファイルにコピーし、リージョン、コンパートメント OCID、namespace、許可 CIDR を記入します。リージョン変更時は両サービスの endpoint も合わせてください。既存の設定ファイルは上書きしないでください。
 
 初回は次の各段階で結果を利用者に見せ、許可を得てから次のコマンドへ進みます。コードは直前の出力の「承認コード」に置き換えてください。Codex に依頼した場合、許可を受けた Codex がコードを入力します。
 
@@ -209,7 +212,7 @@ $aidp-demo 契約更新リスク管理を OCI に構築したいです。
 cp -n env/oci.json env/oci.local.json
 ```
 
-設定を記入してから次を実行します。`doctor` は ADB・AIDP・バケットの一覧を読み取れるかを確認します。作成・削除や Vault 読取、Notebook 実行の権限は各工程で確認します。
+設定を記入してから次を実行します。`doctor` は ADB・AIDP・バケットの一覧を読み取れるかを確認します。作成・削除や State 取得、Notebook 実行の権限は各工程で確認します。
 
 ```sh
 python demo.py doctor --env env/oci.local.json
@@ -232,7 +235,7 @@ python demo.py apply --env env/oci.local.json --approve PLAN_CODE
 
 ### デモを実行する
 
-初回、変化後、同じ入力の再実行の順で確認します。実行後は **DEMO_VIEWER** でログインし、要確認件数と指標合計を見て、対象 ID を選び判定根拠を確認します。
+初回、変化後、同じ入力の再実行の順で確認します。実行結果の「閲覧用資格情報」でサービス名を確認し、OS 資格情報ストアにある **DEMO_VIEWER** のパスワードでログインします。要確認件数と指標合計を見て、対象 ID を選び判定根拠を確認します。
 
 <details>
 <summary>実行コマンドと別の題材への切り替え</summary>
@@ -298,7 +301,7 @@ python demo.py destroy --env env/oci.local.json --approve DELETE_CODE
 
 </details>
 
-実行中のデモジョブ停止、登録済みの AIDP 資産とバケット内データの整理、Destroy、削除確認、スタック削除までを順に実行します。中断時は `status` で工程を確認し、表示された `resume` コマンドで再開します。対象に差分があれば、改めて一覧を確認して承認します。[削除と再開の詳細](docs/operations.md#費用と片付け)
+実行中のデモジョブ停止、登録済みの AIDP 資産とバケット内データの整理、Destroy、削除確認、スタック削除、デモ専用の OS 資格情報の削除までを順に実行します。中断時は `status` で工程を確認し、表示された `resume` コマンドで再開します。対象に差分があれば、改めて一覧を確認して承認します。[削除と再開の詳細](docs/operations.md#費用と片付け)
 
 ---
 

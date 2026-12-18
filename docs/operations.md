@@ -2,7 +2,7 @@
 
 ## 作成計画と承認
 
-利用者と OCI リージョン、コンパートメント名と OCID、使用プロファイルを確認します。新規デモには固有の `demo_id` を使い、Resource Manager の専用スタックと端末の進捗を分けます。AIDP、ADB、非公開バケット、AIDP Compute、APEX アプリを新規作成します。既存リソースは利用者が明示的に指定した場合に再利用を検討し、対象の識別子と利用権限を確認します。Vault、ネットワーク、コンパートメントなど、管理者が用意する前提環境は作成計画と分けて示します。
+利用者と OCI リージョン、コンパートメント名と OCID、使用プロファイルを確認します。新規デモには固有の `demo_id` を使い、Resource Manager の専用スタックと端末の進捗を分けます。AIDP、ADB、非公開バケット、AIDP Compute、APEX アプリを新規作成します。既存リソースは利用者が明示的に指定した場合に再利用を検討し、対象の識別子と利用権限を確認します。ネットワーク、コンパートメントなど、管理者が用意する前提環境は作成計画と分けて示します。
 
 デモのデータ量と対象リージョンの提供条件に合わせ、デモが動作する最小構成を選びます。現行の候補は ADB 2 ECPU・20 GB（自動拡張なし）、AIDP Spark のドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）です。ADB の構成は有償 ECPU の公開下限、AIDP の構成は Oracle の公式例に基づきます。対象リージョンで利用できる Shape とサービス制限を確認します。[ADB の構成](https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/autonomous-provision.html) · [AIDP Compute の構成例](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aiwap/quick-start.html)
 
@@ -15,13 +15,19 @@ AIDP AI Agent を採用した場合は[追加構成と権限](agent.md)も確認
 |担当|対象|必要な操作・確認方法|
 |---|---|---|
 |利用者|OCI CLI プロファイル|API キー方式の指定プロファイルを選ぶ。対象を限定し `oci db autonomous-database list --compartment-id "$COMPARTMENT_OCID" --profile DEFAULT --limit 1` で疎通を確認。list の成功は create 権限の証明にはならない|
-|環境管理者|Resource Manager|対象コンパートメントのスタック・ジョブの作成、参照、削除、構成・Plan・state の取得、各サービスの対象リソース作成・参照・削除を許可。state に機密情報が含まれ得るためアクセスを制限|
-|環境管理者|専用コンパートメント、サービス上限|対象に限定して 利用者 に AIDP・ADB・バケット作成・参照、許可する Vault secret の読取を付与。AIDP で workspace、cluster、notebook、job を使えるようにする|
-|環境管理者|Oracle Vault|対象 ADB の ADMIN、解析スキーマ AIDP_DEMO、閲覧用 DEMO_VIEWER の3つの独立した強いパスワードを Vault に準備し、Secret OCID を渡す。ADB サービスが ADMIN secret を使えるようにする。テンプレートには値を記入しない|
-|ネットワーク管理者|接続経路|利用者 端末→AIDP/Storage/Vault/ORDS は HTTPS、利用者 端末および AIDP Compute→ADB は接続記述子内の TCPS ポート。両方の許可済み出口 CIDR を指定。専用出口がない環境では workspace のプライベート接続、DNS、ルーティングを先に設計する。全アドレス許可には広げない|
+|環境管理者|Resource Manager|対象コンパートメントのスタック・ジョブの作成、参照、削除、構成・Plan・state の取得、各サービスの対象リソース作成・参照・削除を許可。State に ADMIN パスワードが保存されるため取得権限を構築担当者に限定|
+|環境管理者|専用コンパートメント、サービス上限|対象に限定して 利用者 に AIDP・ADB・バケット作成・参照を付与。AIDP で workspace、cluster、notebook、job を使えるようにする|
+|ネットワーク管理者|接続経路|利用者 端末→AIDP/Storage/ORDS は HTTPS、利用者 端末および AIDP Compute→ADB は接続記述子内の TCPS ポート。両方の許可済み出口 CIDR を指定。専用出口がない環境では workspace のプライベート接続、DNS、ルーティングを先に設計する。全アドレス許可には広げない|
 |環境管理者|専用バケット|AIDP の実行主体に原本・各層の読書きと必要な一覧・削除権限を付与。ADB にバケット読取権限を付ける工程はない|
 |実行者|AIDP Compute|ドライバーから raw.githubusercontent.com:443 への名前解決と HTTPS を確認。失敗時は Job Run の直接取込セルのログを確認し、経路または固定版の整合性を解決後に再実行。ドライバーとワーカーで Oracle JDBC Thin を利用できること、ADB の SERVER / LOW 接続先を名前解決して TLS 接続できることを確認。Credential Store に AIDP_DEMO の資格情報を登録|
 |実行者|片付け|AIDP の実行停止と各資産の削除、バケット内オブジェクト・PAR・未完了アップロードの一覧、デモファイルの削除、ADB・AIDP・バケットの一覧参照権限を確認|
+
+## 資格情報の確認と再開
+
+- スタック作成前と基盤作成前に、CLI の「認証情報の注意」を利用者に提示します。Terraform の `random_password.admin` が生成する ADMIN パスワードは、Resource Manager の Terraform State に保存されます。[スタック・ジョブの読取権限](https://docs.oracle.com/ja-jp/iaas/Content/Identity/policyreference/resourcemanagerpolicyreference.htm)で過去の State も取得できる場合があります。State や Plan の原文をログ、チャット、Git に貼り付けないでください。
+- 実行時はスタック、所有タグ、構成、生成時のデモ識別子を照合し、ADMIN をメモリ内で使います。Terraform の出力や進捗には含めません。以前の Vault 方式のスタックを新方式へ自動移行しません。旧版の再実行には元の版と設定を使い、新規デモには別の `demo_id` を選びます。
+- 初回の `run` で Python が `AIDP_DEMO` と `DEMO_VIEWER` を別々に生成します。OS の資格情報ストアで `aidp-demo-<instance>` を検索し、アカウント名で選びます。サービス名は転送認証の停止案内と実行結果に表示されます。macOS は「キーチェーンアクセス」、Linux は Secret Service 対応の管理画面で確認します。
+- 最初に Credential Store への登録が必要なときは、下記の手順で `AIDP_DEMO` だけを登録します。ブラウザーでの閲覧には `DEMO_VIEWER` を使います。値は利用者が端末上で扱い、チャットに渡しません。OS のストアが使えないときは平文ファイルへ切り替えません。作成時の PC・OS ユーザーでロックを解除し、`resume` します。紛失した値の自動再生成は行いません。
 
 ## 公開と再実行
 
@@ -38,7 +44,7 @@ CLI は進捗をリポジトリ外に保存します。例として専用 AIDP �
 > ⚠ 手動操作が必要です。構築を一時停止しています
 > 完了済み工程　接続、スキーマ
 > 操作対象　今回の AIDP → Authorization and Access → Credential Store
-> 手順　Secret Token を作成し、環境設定の credential_name と credential_key を使う。値にはデモ専用 AIDP_DEMO の Vault パスワードを設定し、ジョブを実行する利用者に利用権限を付ける。
+> 手順　Secret Token を作成し、環境設定の credential_name と credential_key を使う。値には OS 資格情報ストアの今回のサービスにある AIDP_DEMO のパスワードを設定し、ジョブを実行する利用者に利用権限を付ける。
 > 再開方法　表示された `python demo.py resume ...` を実行する。資格情報の存在を照会し、Notebook 内の実接続と確認行の書き込みで値と権限を検証する。
 
 Terraform が途中で失敗した場合は同じ state から再度 plan を作り、差分を確認した上で apply します。Notebook のポーリングが中断された場合は、既存の Job Run ID を使って再開します。公開に失敗しても、直前の ADB のアラートと根拠は同じ世代を参照します。ステージングに残った失敗バッチは本番表示に含まれません。
@@ -52,9 +58,9 @@ Terraform が途中で失敗した場合は同じ state から再度 plan を作
 1. `destroy-plan` は読み取り専用です。端末の進捗、スタック OCID、Terraform 構成と変数、state、実リソースの OCID・コンパートメント・タグ（`DemoOwner` と `DemoInstance`）を照合します。デモ専用 AIDP と ADB は配下の全データを含めて削除します。共用データを置かないでください。
 2. 一覧と削除後に残るものを提示して許可を得ます。`destroy --approve DELETE_CODE` は同じ対象を再照合し、記録した Job Run のキャンセルと終了確認、採用時の Deployment・Agent・AI Compute の削除確認、Job・Notebook・Spark Compute の整理を行います。アプリ、スキーマ、ワークスペース、専用の資格情報は親サービスの削除対象に含みます。
 3. 専用バケットでは既知の `runs/<実行ID>/` 以下の原本・各層を ETag 条件付きで削除します。未登録のファイル、変更、バージョン管理、レプリケーション、未完了アップロード、事前認証済みリクエストがある場合は停止します。所有者を確認し、差分がある場合は再度 `destroy-plan` で承認を得ます。
-4. 空のバケットと対象を確認し、Resource Manager の Destroy を実行します。成功後に state と各サービスの一覧で削除を確認し、最後にスタックを削除して一覧で確認します。Plan だけのスタックは Apply 履歴がないことを確認し、スタックのみ削除します。
+4. ADMIN の生成記録だけが残った場合も含め、対象を確認し、Resource Manager の Destroy を実行します。成功後に state と各サービスの一覧で削除を確認し、最後にスタックを削除して一覧で確認します。Plan だけのスタックは Apply 履歴がないことを確認し、スタックのみ削除します。
 5. 削除を確認できない場合はスタックを保持します。`status` と Resource Manager のジョブログで失敗原因を確認します。通信中断時は同じ環境・仕様・進捗で `resume` し、保存したジョブ ID を追跡します。部分削除で対象が変わった場合は残存分を再提示します。実行中には他の端末やコンソールから同じスタックを変更しないでください。
 
-対象外は既存の Vault・IAM・ネットワーク、他のスタック、端末の進捗や画面画像です。進捗は削除確認が終わるまで同じ `--state` に保持します。ローカルに Terraform state を保存せず、構成 ZIP には `main.tf` と `.terraform.lock.hcl` のみを含めます。削除完了までは残存リソースの料金が発生します。
+スタック削除確認後、承認されたデモ専用の OS 資格情報だけを消去します。失敗時は同じ端末で再開します。対象外は既存の IAM・ネットワーク、他のスタック、端末の進捗や画面画像です。進捗は削除確認が終わるまで同じ `--state` に保持します。ローカルに Terraform state を保存せず、構成 ZIP には `main.tf` と `.terraform.lock.hcl` のみを含めます。削除完了までは残存リソースの料金が発生します。
 
 [Resource Manager の Destroy](https://docs.oracle.com/en-us/iaas/Content/ResourceManager/Tasks/create-job-destroy.htm) · [バケットの削除条件](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets_topic-To_delete_a_bucket.htm)

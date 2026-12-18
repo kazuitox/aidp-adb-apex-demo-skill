@@ -5,7 +5,6 @@
   "demo_id": "",
   "compartment_id": "",
   "namespace": "",
-  "admin_secret_id": "",
   "allowed_clients": [],
   "aidp_endpoint": "",
   "object_endpoint": "",
@@ -70,7 +69,5 @@
       "checked_on": "",
       "alternative": ""
     }
-  },
-  "loader_secret_id": "",
-  "viewer_secret_id": ""
+  }
 }

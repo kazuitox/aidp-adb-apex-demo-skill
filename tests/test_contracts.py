@@ -131,7 +131,6 @@ class Contracts(unittest.TestCase):
             json.loads((ROOT / "env/oci.json").read_text()),
             compartment_id="demo-compartment",
             namespace="demo-namespace",
-            admin_secret_id="demo-secret",
             allowed_clients=["192.0.2.1/32"],
         )
         change = {
@@ -139,7 +138,7 @@ class Contracts(unittest.TestCase):
             "address": "oci_database_autonomous_database.demo",
             "change": {
                 "actions": ["create"],
-                "after": {"compute_count": 2, "data_storage_size_in_gb": 20, "secret_id": "demo-secret"},
+                "after": {"compute_count": 2, "data_storage_size_in_gb": 20, "admin_password": "demo-secret"},
             },
         }
 
@@ -150,6 +149,7 @@ class Contracts(unittest.TestCase):
             manager.stack = "demo-stack"
             manager.plan.return_value = ("plan-job", [
                 change, dict(change, address="oci_objectstorage_bucket.demo"),
+                dict(change, address="random_password.admin"),
                 dict(change, address="oci_ai_data_platform_ai_data_platform.demo"),
             ])
             preview = provisioning("plan", cfg, folder, state, lambda: None)

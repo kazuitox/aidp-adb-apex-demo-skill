@@ -4,7 +4,7 @@
 
 |工程キー|OCI での根拠・確認結果|Alloy で確認する対象|使えない場合の代替手順|
 |---|---|---|---|
-|resource_manager|専用 Stack、Terraform 1.5.x、保存した Plan からの Apply、state 読取。SDK 模擬試験のみ|対応版・Provider 8.29.0・権限・ZIP と Plan JSON の形式|提供元の対応版を確認し、変更した構成を再検証|
+|resource_manager|専用 Stack、Terraform 1.5.x、保存した Plan からの Apply、state 読取。SDK 模擬試験のみ|対応版・OCI Provider 8.29.0・Random Provider 3.7.2・ADMIN を含む State の取得権限・ZIP と Plan JSON の形式|提供元の対応版を確認し、変更した構成を再検証|
 |cleanup|対象の照合、事前整理、Destroy と削除確認。実機未検証|AIDP の管理データ削除、空バケット、Destroy 後の state、削除済み表示|残存対象とログを確認し、確認できるまでスタックを保持|
 |infra|Oracle provider 8.29.0 で AIDP・ADB・Bucket の定義を validate|対象リージョンの提供サービス、Realm、サービス制限、見積もり、Terraform provider|提供元のプロビジョニング API に合わせて基盤アダプターを追加。既存リソースを今回の state に自動で取り込まない|
 |storage|2026-12-17 固定 CSV の取得・ハッシュ検証はローカル成功。AIDP 実機未確認|raw.githubusercontent.com への HTTPS、ネームスペース、サービスの HTTPS エンドポイント、計算環境の読書き|提供元が認める外部ボリューム経由で同じ原本を読む|

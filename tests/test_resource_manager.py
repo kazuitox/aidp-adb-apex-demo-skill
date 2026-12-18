@@ -19,7 +19,7 @@ class Lifecycle(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enter(tempfile.TemporaryDirectory()))
         self.cfg = dict(read(ROOT / "env/oci.json"), compartment_id="compartment", namespace="ns",
-                        allowed_clients=["192.0.2.1/32"], admin_secret_id="secret")
+                        allowed_clients=["192.0.2.1/32"])
         self.env = self.root / "env.json"
         self.env.write_text(json.dumps(self.cfg))
         self.spec = specification(ROOT / "specs/renewal.json")
@@ -41,6 +41,7 @@ class Lifecycle(unittest.TestCase):
         )
         changes = [{"address": name + ".demo", "mode": "managed",
                     "change": {"actions": ["create"], "after": {}}} for name in KINDS]
+        changes.append(dict(changes[0], address="random_password.admin"))
         self.rm.get_job_tf_plan.return_value = response(Item(content=json.dumps({"resource_changes": changes})))
         self.rm.get_stack_tf_state.side_effect = lambda key: response(Item(content=json.dumps(self.tf)))
         self.events = []
@@ -70,6 +71,11 @@ class Lifecycle(unittest.TestCase):
                            "instances": [{"attributes": dict(attrs, id=key)}]} for kind, key in KINDS.items()],
             "outputs": {key: {"value": key} for key in ("bucket", "aidp", "adb", "apex_url")},
         }
+        self.tf["resources"].append({
+            "mode": "managed", "type": "random_password", "name": "admin",
+            "instances": [{"attributes": {"result": "test-only-ADMIN-value",
+                                           "keepers": {"instance": details.variables["demo_instance"]}}}],
+        })
         self.tf["outputs"]["bucket"]["value"] = "renewdemo-demo"
         self.ai.get_ai_data_platform.return_value = response(Item(id="aidp", **attrs))
         self.db.get_autonomous_database.return_value = response(Item(id="adb", **attrs))
@@ -212,3 +218,74 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.cli("apply", code)
         self.assertEqual(self.events, ["PLAN"])
+
+    def test_password_notice_and_memory_only(self):
+        from pipeline.resource_manager import Manager
+
+        preview = self.cli("plan")
+        plan = self.cli("plan", preview["承認コード"])
+        for result in (preview, plan):
+            self.assertIn("Terraform State", result["認証情報の注意"])
+            self.assertIn("ADMIN", result["認証情報の注意"])
+        result = self.cli("apply", plan["承認コード"])
+        state = read(self.progress)
+        manager = Manager(self.cfg, state, lambda: None)
+        public, admin = manager.outputs(include_admin=True)
+        self.assertEqual(admin, "test-only-ADMIN-value")
+        self.assertEqual(result, public)
+        self.assertNotIn(admin, json.dumps([public, self.stack.variables, state, self.cli("destroy-plan")]))
+        self.tf["resources"][-1]["instances"][0]["attributes"]["keepers"]["instance"] = "other"
+        with self.assertRaises(ValueError):
+            manager.outputs(include_admin=True)
+
+    def test_password_only_partial_apply(self):
+        self.setup_demo()
+        state = read(self.progress)
+        state.pop("apply_job")
+        state.pop("resource_ids")
+        self.progress.write_text(json.dumps(state))
+        self.tf["resources"] = self.tf["resources"][-1:]
+        self.files.clear()  # バケットが作成される前に失敗
+        plan = self.cli("destroy-plan")
+        self.assertTrue(plan["State の ADMIN 生成記録"])
+        self.cli("destroy", plan["承認コード"])
+        self.assertEqual(self.events[-2:], ["DESTROY", "DELETE STACK"])
+
+    def test_remove_local_only_after_stack(self):
+        self.setup_demo()
+        state = read(self.progress)
+        state["local_accounts"] = ["AIDP_DEMO", "DEMO_VIEWER"]
+        self.progress.write_text(json.dumps(state))
+        plan = self.cli("destroy-plan")
+        self.assertEqual(plan["削除する端末の資格情報"]["アカウント"], state["local_accounts"])
+        with patch("pipeline.passwords.remove", side_effect=[RuntimeError("secret-example"), None]) as remove:
+            with self.assertRaises(SystemExit):
+                self.cli("destroy", plan["承認コード"])
+            self.assertEqual(self.events[-1], "DELETE STACK")
+            self.assertNotIn("secret-example", self.progress.read_text())
+            self.cli("resume")
+            self.assertEqual(remove.call_count, 2)
+        self.assertEqual(self.events.count("DESTROY"), 1)
+
+    def test_run_resume_reuses_credentials(self):
+        self.setup_demo()
+        self.db.get_autonomous_database.return_value.data.connection_strings = Item(
+            profiles=[Item(value="demo-low", tls_authentication="SERVER", consumer_group="LOW")])
+        self.enter(patch("pipeline.cloud.clients", return_value=(self.db, object())))
+        wb = self.enter(patch("pipeline.cloud.Workbench")).return_value
+        wb.select.side_effect = [None, {"key": "loader"}]
+        wb.prepare.side_effect = RuntimeError("stop after credential")
+        store = self.enter(patch("pipeline.passwords.backend")).return_value
+        items = {}
+        store.get_password.side_effect = lambda name, user: items.get((name, user))
+        store.set_password.side_effect = lambda name, user, value: items.__setitem__((name, user), value)
+        prepare = self.enter(patch("pipeline.practice.Practice.prepare_database", return_value=("26.2", 1)))
+        with self.assertRaisesRegex(SystemExit, "Credential Store"):
+            self.cli("run")
+        with self.assertRaisesRegex(SystemExit, "stop after credential"):
+            self.cli("resume")
+        expected = ("test-only-ADMIN-value", *items.values())
+        self.assertEqual(len(items), 2)
+        self.assertEqual([call.args[1:] for call in prepare.call_args_list], [expected, expected])
+        for value in expected:
+            self.assertNotIn(value, self.progress.read_text())
