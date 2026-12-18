@@ -3,6 +3,7 @@ import uuid
 from urllib.parse import quote
 
 from .resource_manager import KINDS, fingerprint, identities, pages, require_approval, wait_until
+from . import agent
 from .workbench import APIError, Workbench
 
 
@@ -66,7 +67,7 @@ def inventory(m):
 def preview(m):
     ids, files = inventory(m)
     state = m.state
-    assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp")}
+    assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp", "agent")}
     plan = {"stack": m.stack, "ids": ids, "objects": files, "assets": assets, "profile": m.cfg["profile"]}
     # 部分的に成功した Destroy の再計画でも、最初に確認した OCID を追跡する。
     previous = state.get("deletion", {})
@@ -115,6 +116,12 @@ def tidy_workbench(m, aidp):
         state.pop("pending_run")
         m.save()
 
+    if state.get("approved_agent") or state.get("agent"):
+        wb.ws = ws
+        record = state.get("agent", {"name": m.name + "-agent", "workspace": state["workspace"]})
+        agent.check(record, workspace=state["workspace"], name=m.name + "-agent")
+        agent.remove(wb, record)
+
     paths = []
     for key in state.get("jobs", {}).values():
         paths.append(ws + "/jobs/" + quote(key, safe=""))
@@ -157,6 +164,8 @@ def destroy(m, approval, stage):
     if plan["stack"] != m.stack or plan["profile"] != m.cfg["profile"]:
         raise ValueError("削除計画の Stack が一致しません")
     ids = plan["ids"]
+    if state.get("agent") != plan["assets"].get("agent"):
+        raise ValueError("AI の削除対象が変更されました。destroy-plan を再実行してください")
     if any(state.get(k) != v for k, v in plan["assets"].items() if state.get(k) is not None):
         raise ValueError("AIDP の対象が変更されました。destroy-plan から再確認してください")
     if not plan.get("cleaned"):

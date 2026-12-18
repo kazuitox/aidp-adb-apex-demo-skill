@@ -7,6 +7,7 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
+from . import agent
 from .resource_manager import KINDS, TF_KEYS, Manager, bundle, config_hash, fingerprint, require_approval
 from .slides import write_slides
 from .spec import ROOT, adapter, digest, read, snapshot_id
@@ -19,7 +20,7 @@ PLAN_FIELDS = {
         "display_name", "default_workspace_name", "is_enable_ai_feature",
     ),
     "oci_database_autonomous_database.demo": (
-        "display_name", "db_workload", "compute_model", "compute_count", "data_storage_size_in_gb",
+        "display_name", "db_workload", "db_version", "compute_model", "compute_count", "data_storage_size_in_gb",
         "is_auto_scaling_enabled", "is_auto_scaling_for_storage_enabled", "license_model",
     ),
     "oci_objectstorage_bucket.demo": ("name", "access_type"),
@@ -29,6 +30,7 @@ COST = (
     "Object Storage の保管・リクエスト・転送。契約単価と起動時間で変動します。"
 )
 GUIDE = {
+    "AI Agent": "対象 Workspace の AI Compute、Volume、モデル権限、CANVAS の検証結果と Deployment の状態を確認してください。",
     "削除前確認": "Stack の OCID、所有タグ、Terraform state と削除計画を照合し、差分があれば destroy-plan を再実行してください。",
     "AIDP整理": "対象ワークスペースの Job Runs、Notebook・Compute の削除権限を確認してください。",
     "バケット整理": "実行履歴、オブジェクトの変更、未完了アップロードと保持規則を確認してください。差分は destroy-plan で再提示します。",
@@ -70,6 +72,15 @@ def require(cfg, keys):
         raise ValueError("未設定: " + ", ".join(missing))
 
 
+def agent_summary(cfg):
+    if not cfg.get("agent_plan"):
+        return {"課金範囲": COST}
+    return {
+        "AI Agent": cfg["agent_plan"],
+        "課金範囲": COST + " ADB は Lakehouse 26ai を兼用。AI Compute の稼働、モデル推論、ツール利用が追加対象です。",
+    }
+
+
 def creation_summary(cfg, changes):
     resources = {}
     for item in changes:
@@ -89,7 +100,7 @@ def creation_summary(cfg, changes):
             "AIDP 実行設定": ["ノートブック", "ジョブ"],
             "ADB / APEX": ["解析スキーマ", "ワークスペース", "デモアプリ"],
         },
-        "課金範囲": COST,
+        **agent_summary(cfg),
     }
 
 
@@ -110,7 +121,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
                     "対象": {k: cfg[k] for k in ("region", "compartment_id", "profile", "demo_id")},
                     "操作": "専用 Resource Manager スタックを1件作成し、Plan を実行",
                     "作成候補": list(KINDS),
-                    "課金範囲": COST,
+                    **agent_summary(cfg),
                     "承認コード": code,
                     "次の操作": "スタック作成の許可後に plan --approve を実行。基盤作成は別途承認",
                 }
@@ -146,6 +157,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
         state["apply_job"] = manager.job("APPLY", plan["id"])
         state["approved_endpoint"] = cfg["aidp_endpoint"]
         state["approved_compute"] = plan["compute"]
+        state["approved_agent"] = cfg.get("agent_plan")
         save()
     if not state.get("apply_job"):
         raise ValueError("承認済みの Apply が必要です")
@@ -200,6 +212,8 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         raise ValueError("HTTPS エンドポイントが必要です: aidp_endpoint")
     if state.get("approved_endpoint") != cfg["aidp_endpoint"]:
         raise ValueError("承認時と AIDP 接続先が異なります")
+    if state.get("approved_agent") != cfg.get("agent_plan"):
+        raise ValueError("承認時と AI Agent の構成が異なります。計画を再確認してください")
     proposed_compute = compute_config(cfg)
     if state.get("approved_compute") != proposed_compute:
         raise ValueError("承認時と Compute 構成が異なります。新しい plan を提示して承認を得てください")
@@ -253,6 +267,11 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     persist(folder / (spec["template"] + ".ipynb"), notebook)
     run_id = wb.submit(notebook, cluster, version, state, save)
     done()
+    agent_result = None
+    if cfg.get("agent_plan"):
+        stage("AI Agent")
+        agent_result = agent.deploy(wb, state, save, cfg["agent_plan"], spec["design"]["ai"]["canvas"])
+        done()
     stage("画面")
     app_id = business.deploy(cfg, loader, release, wid)
     done()
@@ -272,6 +291,8 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         "showcase": spec["showcase"],
         "verified": "ADB 件数・根拠ID・APEX メタデータ照合済み。画面表示は未確認",
     }
+    if agent_result:
+        report["agent"] = agent_result
     stage("画面検証")
 
     screenshot = folder / ("screen-" + state["run_token"] + ".png")
@@ -335,6 +356,8 @@ def execute(args, spec):
         if state.get("deleted"):
             raise ValueError("削除済みです。新しいデモには別の demo_id を使用してください")
         action = args.action
+        if action in ("destroy", "destroy-plan") and state.get("agent", {}).get("pending"):
+            raise ValueError("AI 作成結果が未確定です。元の run を resume して照合してください")
         scenario = args.scenario
         if action == "resume":
             action = state.get("action")
@@ -383,6 +406,11 @@ def execute(args, spec):
                 require(cfg, ("demo_id", "namespace", "profile", "aidp_endpoint"))
             else:
                 require(cfg, CONFIG_KEYS)
+                cfg["agent_plan"] = agent.settings(cfg, spec)
+                if cfg["agent_plan"] and cfg["platform"] == "alloy":
+                    from .environment import alloy_ready
+
+                    alloy_ready(cfg, "AI Agent")
             binding = [cfg[k] for k in ("region", "compartment_id", "namespace", "demo_id")]
             if state.get("target", binding) != binding:
                 raise ValueError("保存先は別の対象に紐付いています。別の --state を指定してください")
@@ -391,6 +419,10 @@ def execute(args, spec):
             if action in ("destroy-plan", "destroy"):
                 from .cleanup import destroy, preview
 
+                if state.get("approved_agent") and cfg["platform"] == "alloy":
+                    from .environment import alloy_ready
+
+                    alloy_ready(cfg, "AI Agent")
                 stage("削除前確認")
                 if not state.get("stack_id"):
                     raise ValueError("このデモが作成したスタックの記録がありません")

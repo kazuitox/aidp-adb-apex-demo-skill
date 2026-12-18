@@ -14,6 +14,13 @@
   "credential_name": "",
   "credential_key": "",
   "procedures": {
+    "agent": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
     "infra": {
       "mode": "",
       "status": "未確認",

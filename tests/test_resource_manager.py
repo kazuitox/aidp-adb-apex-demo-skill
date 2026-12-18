@@ -196,3 +196,19 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.cli("destroy-plan")
         self.assertEqual(self.events, ["PLAN", "APPLY"])
+
+    def test_agent_approval(self):
+        self.cfg["agent"] = dict(pathInfo="/demo", shape="shape", model="model", destination="region")
+        self.env.write_text(json.dumps(self.cfg))
+        diagram = {"nodes": {"s": dict(key="s", type="START_NODE"), "a": dict(key="a", type="AGENT")},
+                   "edges": {"e": dict(key="e", srcNodeId="s", srcNodeOutput="out",
+                                       destNodeId="a", destNodeInput="in")}}
+        self.spec["design"] = {"ai": {"canvas": diagram}}
+        plan = self.cli("plan")
+        self.assertEqual(plan["AI Agent"]["type"], "CANVAS")
+        code = self.cli("plan", plan["承認コード"])["承認コード"]
+        self.assertEqual(self.stack.variables["enable_agent"], "true")
+        diagram["nodes"]["a"]["name"] = "changed"
+        with self.assertRaises(SystemExit):
+            self.cli("apply", code)
+        self.assertEqual(self.events, ["PLAN"])

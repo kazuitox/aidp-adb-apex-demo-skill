@@ -3,6 +3,7 @@ class Unconfirmed(RuntimeError):
 
 
 STEPS = {
+    "AI Agent": "agent",
     "基盤計画": "infra",
     "基盤作成": "infra",
     "接続": "infra",

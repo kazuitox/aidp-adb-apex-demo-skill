@@ -41,6 +41,7 @@ def variables(cfg, owner):
     values = {key: cfg[key] for key in TF_KEYS}
     values["allowed_clients"] = json.dumps(values["allowed_clients"])
     values["demo_instance"] = owner
+    values["enable_agent"] = "true" if cfg.get("agent") else "false"
     return values
 
 

@@ -7,6 +7,10 @@ terraform {
     }
   }
 }
+variable "enable_agent" {
+  type    = bool
+  default = false
+}
 variable "region" { type = string }
 variable "demo_instance" { type = string }
 variable "compartment_id" { type = string }
@@ -43,7 +47,8 @@ resource "oci_database_autonomous_database" "demo" {
   compartment_id                      = var.compartment_id
   db_name                             = upper(var.demo_id)
   display_name                        = var.demo_id
-  db_workload                         = "OLTP"
+  db_workload                         = var.enable_agent ? "DW" : "OLTP"
+  db_version                          = var.enable_agent ? "23ai" : null
   compute_model                       = "ECPU"
   compute_count                       = 2
   data_storage_size_in_gb             = 20
@@ -56,11 +61,13 @@ resource "oci_database_autonomous_database" "demo" {
   freeform_tags                       = local.tags
 }
 resource "oci_ai_data_platform_ai_data_platform" "demo" {
-  compartment_id         = var.compartment_id
-  display_name           = var.demo_id
-  default_workspace_name = var.demo_id
-  is_enable_ai_feature   = false
-  freeform_tags          = local.tags
+  compartment_id            = var.compartment_id
+  display_name              = var.demo_id
+  default_workspace_name    = var.demo_id
+  is_enable_ai_feature      = var.enable_agent
+  vector_db_id              = var.enable_agent ? oci_database_autonomous_database.demo.id : null
+  vector_db_admin_secret_id = var.enable_agent ? var.admin_secret_id : null
+  freeform_tags             = local.tags
 }
 output "aidp" { value = oci_ai_data_platform_ai_data_platform.demo.id }
 output "adb" { value = oci_database_autonomous_database.demo.id }
