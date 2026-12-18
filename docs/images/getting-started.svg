@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="552" viewBox="0 0 1360 552" role="img" aria-labelledby="title desc" lang="ja">
+  <title id="title">解約を減らすための分析デモを Codex と相談し、承認後に OCI に構築する例</title>
+  <desc id="desc">定額制サービスの解約率に悩むお客様向けに分析デモを依頼する例。Codex がダミーデータを使った解約リスクの分析を提案し、利用者が AI による理由の説明を追加で希望します。承認後に OCI Resource Manager が基盤を構築します。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#096861"/>
+    </marker>
+  </defs>
+  <rect width="1360" height="552" rx="20" fill="#f5f8fb"/>
+  <g font-family="system-ui, 'Hiragino Sans', Meiryo, sans-serif" fill="#17344d" text-anchor="middle">
+    <g fill="#fff" stroke="#096861" stroke-width="2">
+      <rect x="12" y="10" width="198" height="48" rx="12"/>
+      <rect x="289" y="10" width="426" height="48" rx="12"/>
+      <rect x="887" y="10" width="426" height="48" rx="12"/>
+    </g>
+    <g stroke="#096861" stroke-width="3" marker-end="url(#arrow)">
+      <path d="M219 34H279"/>
+      <path d="M724 34H877"/>
+    </g>
+    <g font-size="23" font-weight="700">
+      <text x="111" y="42">① 要件を伝える</text>
+      <text x="502" y="42">② 対話でデモの内容を決める</text>
+      <text x="1100" y="42">③ 承認後に OCI に構築</text>
+    </g>
+    <!-- 利用者と要件メモ -->
+    <circle cx="83" cy="207" r="61" fill="#dfebfa"/>
+    <circle cx="83" cy="190" r="21" fill="#315e8c"/>
+    <path d="M44 243Q47 218 83 218T122 243A53 53 0 0 1 44 243" fill="#315e8c"/>
+    <text x="83" y="303" font-size="23" font-weight="700">利用者</text>
+    <path d="M150 194H196M196 220H150" stroke="#096861" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M45 350l-13 13a9 9 0 0 1-13-13l15-15a6 6 0 0 1 9 9l-14 14a3 3 0 0 1-4-4l12-12" stroke="#315e8c" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+    <text x="124" y="357" font-size="19">デモ詳細のメモ</text>
+    <!-- PC 上の対話例と認証設定 -->
+    <rect x="208" y="75" width="588" height="402" rx="19" fill="white" stroke="#17344d" stroke-width="7"/>
+    <path d="M211 94Q211 78 227 78H777Q793 78 793 94V199H211Z" fill="#17344d"/>
+    <text x="502" y="114" fill="white" font-size="22" font-weight="600">コーディングエージェント</text>
+    <rect x="227" y="130" width="266" height="52" rx="10" fill="#cdf3e8"/>
+    <text x="360" y="163" font-weight="700" font-size="20" fill="#06564e">aidp-demo Skill</text>
+    <g transform="translate(510 130)">
+      <title>OCI 認証情報（プロファイルと秘密鍵）</title>
+      <rect width="266" height="52" rx="10" fill="#fff4dc"/>
+      <g fill="none" stroke="#91551f" stroke-width="2.5">
+        <rect x="52" y="22" width="22" height="18" rx="4"/>
+        <path d="M56 22v-5a7 7 0 0 1 14 0v5m-7 6v6"/>
+      </g>
+      <text x="151" y="33" font-size="20" fill="#804617" font-weight="700">OCI 認証情報</text>
+    </g>
+    <g font-size="19">
+      <rect x="227" y="208" width="466" height="86" rx="14" fill="#e6effc"/>
+      <text x="460" y="233">定額制サービスを提供するお客様が、</text>
+      <text x="460" y="257">解約率の高さに悩んでいます。解約を減らす</text>
+      <text x="460" y="281">ための分析デモを作ってください。</text>
+      <text x="742" y="257" font-weight="600" fill="#315e8c">利用者</text>
+      <text x="264" y="352" font-weight="700" fill="#096861">Codex</text>
+      <rect x="311" y="303" width="465" height="86" rx="14" fill="#e1f3ed"/>
+      <text x="543" y="328">ダミーデータを生成し、サービスの利用状況から</text>
+      <text x="543" y="352">解約リスクの高い顧客を抽出するのは</text>
+      <text x="543" y="376">いかがですか？</text>
+      <rect x="227" y="398" width="466" height="65" rx="14" fill="#e6effc"/>
+      <text x="460" y="425">いいですね。解約リスクが高い理由も</text>
+      <text x="460" y="449">AI で説明できるようにしたいです。</text>
+      <text x="742" y="437" font-weight="600" fill="#315e8c">利用者</text>
+    </g>
+    <path d="M175 478H829Q825 496 805 496H199Q179 496 175 478" fill="#17344d"/>
+    <path d="M451 478H553L545 486H459Z" fill="#9db5cb"/>
+    <text x="502" y="530" font-size="21" font-weight="700">利用者の PC</text>
+    <!-- Terraform が作成する 3 リソースと任意の利用サービス -->
+    <rect x="859" y="75" width="482" height="451" rx="19" fill="#e1f3ed" stroke="#97c6b9" stroke-width="2"/>
+    <text x="1100" y="111" font-size="25" font-weight="700" fill="#096861">OCI</text>
+    <path d="M807 158H886" stroke="#096861" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="892" y="128" width="416" height="60" rx="10" fill="#096861"/>
+    <text x="1100" y="165" font-size="21" font-weight="700" fill="white">Resource Manager（Terraform）</text>
+    <path d="M930 188V398" stroke="#096861" stroke-width="3"/>
+    <rect x="897" y="197" width="66" height="32" rx="8" fill="#096861"/>
+    <text x="930" y="220" fill="#fff" font-size="19" font-weight="700">作成</text>
+    <g stroke="#096861" stroke-width="3" fill="none" marker-end="url(#arrow)">
+      <path d="M930 244H1012"/>
+      <path d="M930 318H1012"/>
+      <path d="M929 398H1012"/>
+    </g>
+    <g fill="#fff" stroke="#97c6b9" stroke-width="1.5">
+      <rect x="1019" y="203" width="289" height="70" rx="10"/>
+      <rect x="1019" y="283" width="289" height="70" rx="10"/>
+      <rect x="1019" y="363" width="289" height="70" rx="10"/>
+    </g>
+    <g font-size="21" font-weight="700">
+      <text x="1163" y="245">AIDP</text>
+      <text x="1163" y="325">ADB</text>
+      <text x="1163" y="405">Object Storage</text>
+    </g>
+    <rect x="892" y="450" width="416" height="58" rx="10" fill="#f7fffd" stroke="#47847d" stroke-dasharray="6 4" stroke-width="1.6"/>
+    <text x="1100" y="487" font-size="20" font-weight="600" fill="#096861">Generative AI</text>
+  </g>
+</svg>
