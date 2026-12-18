@@ -146,13 +146,20 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 
 ### 構築の流れ（顧客対応を支援する AI Agent の例）
 
-利用者が要件を伝え、Codex が Resource Manager、AIDP Workbench、ADB・APEX を使ってデモを構築する流れを示します。**上から下へ**読むと、実線は依頼や操作、破線は提案や実行結果を表します。
+**Terraform が担当するのは、②の OCI 基盤の作成までです。** Codex は利用者の PC で `demo.py` を実行し、工程に応じて操作先を切り替えます。
 
-![顧客対応を支援する AI Agent の構築例。利用者が要件と構成を確認し、構築を承認。Codex が環境構築、データ加工、Agent の作成・検証・配備、APEX 連携を進め、画面 URL と説明資料を渡す。](docs/images/lifecycle.png)
+| 工程 | Codex がどこに、何を依頼するか |
+| --- | --- |
+| ② OCI 基盤 | OCI の Terraform 実行サービス「Resource Manager」に構成ファイルを登録します。利用者が作成計画を承認すると、Resource Manager が AIDP と既定ワークスペース、ADB、Object Storage のバケットを作成します。 |
+| ③ Notebook とジョブ | Codex がデモ仕様から Notebook を生成し、AIDP の REST API を呼び出して Spark の計算環境を作成し、Notebook を登録します。続いてジョブを登録・起動すると、AIDP がデータを加工し、結果を ADB に直接書き込みます。 |
+| ④ AI Agent | Agent を採用した場合は、Codex が AIDP の REST API で専用の計算環境と Agent を作成します。処理フローの検証に成功すると、Agent を配備して呼び出し先 URL を取得します。 |
+| ⑤ APEX 画面 | Codex が PC 上の Oracle のコマンドラインツール「SQLcl」でアプリを検証し、③で準備した APEX ワークスペースに取り込みます。ブラウザーでログインして件数と明細を確認します。 |
+
+![顧客対応を支援する AI Agent の構築例。① 要件を確認し、② Resource Manager が Terraform で基盤を作成。③④ Codex が AIDP の API で Notebook、ジョブ、Agent を構築し、⑤ SQLcl で APEX アプリを配備する。](docs/images/lifecycle.png)
 
 [図を大きく開く](docs/images/lifecycle.png) · [構築の承認手順](#作成を承認する) · [中断時の再開方法](#中断したとき) · [削除の手順](#デモ終了後に環境を削除する)
 
-図では構築の承認をまとめて示しています。実際には**スタック作成と基盤構築を別々に承認**します。④のテスト質問による回答確認と⑤の APEX からの Agent 呼び出しは、案件ごとに実装・検証します。標準の練習デモでは④を省き、⑤で ADB のデータを参照する APEX 画面を配備します。
+②では**スタック作成と基盤構築を別々に承認**します。標準の練習デモでは④を省き、⑤で ADB のデータを参照する画面を配備します。APEX から Agent を呼び出す機能とテスト質問による回答確認は、案件ごとに実装・検証します。
 
 初回に Credential Store の登録などが必要な場合は、Codex が作業を一時停止して操作と再開方法を案内します。
 
