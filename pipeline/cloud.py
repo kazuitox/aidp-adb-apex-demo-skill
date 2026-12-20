@@ -44,7 +44,7 @@ GUIDE = {
     "スキーマ": "ADB の ADMIN 権限、AIDP_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
     "計算環境": "Workbench で既定ワークスペースの利用権限、Compute の作成権限・Shape・サービス制限を確認してください。",
     "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は OS 資格情報ストアの対象サービスにある AIDP_DEMO のパスワードと同じものです。実行ユーザーに利用権限を付与してください。",
-    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。直接取込は raw.githubusercontent.com:443 への通信と SHA-256 を確認します。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
+    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。合成時は承認した規模・原本の整合性・判定結果を、公式サンプルの直接取込時は raw.githubusercontent.com:443 への通信と SHA-256 を確認します。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
     "画面": "SQLCL_BIN を対応版に設定し、対象 ADB の AIDP_DEMO ワークスペース、アプリの配備権限を確認してください。",
     "説明資料": "検証画像と進捗フォルダの書き込み権限を確認してください。",
     "画面検証": "DEMO_VIEWER の OS 保存資格情報、利用者 の HTTPS 接続経路と Chromium を確認してください。python -m playwright install chromium でブラウザーを準備した後、resume を実行します。",

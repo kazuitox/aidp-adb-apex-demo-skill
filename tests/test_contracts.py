@@ -89,7 +89,7 @@ class Contracts(unittest.TestCase):
         from pipeline.oracle import customize
 
         for app in ("app", "app-26.1"):
-            for name in ("renewal", "maintenance"):
+            for name in ("renewal", "maintenance", "monthly"):
                 with tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp) / app
                     shutil.copytree(ROOT / app, root)

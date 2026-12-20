@@ -19,7 +19,7 @@ AIDP AI Agent を採用した場合は[追加構成と権限](agent.md)も確認
 |環境管理者|専用コンパートメント、サービス上限|対象に限定して 利用者 に AIDP・ADB・バケット作成・参照を付与。AIDP で workspace、cluster、notebook、job を使えるようにする|
 |ネットワーク管理者|接続経路|利用者 端末→AIDP/Storage/ORDS は HTTPS、利用者 端末および AIDP Compute→ADB は接続記述子内の TCPS ポート。両方の許可済み出口 CIDR を指定。専用出口がない環境では workspace のプライベート接続、DNS、ルーティングを先に設計する。全アドレス許可には広げない|
 |環境管理者|専用バケット|AIDP の実行主体に原本・各層の読書きと必要な一覧・削除権限を付与。ADB にバケット読取権限を付ける工程はない|
-|実行者|AIDP Compute|ドライバーから raw.githubusercontent.com:443 への名前解決と HTTPS を確認。失敗時は Job Run の直接取込セルのログを確認し、経路または固定版の整合性を解決後に再実行。ドライバーとワーカーで Oracle JDBC Thin を利用できること、ADB の SERVER / LOW 接続先を名前解決して TLS 接続できることを確認。Credential Store に AIDP_DEMO の資格情報を登録|
+|実行者|AIDP Compute|練習2題ではドライバーから raw.githubusercontent.com:443 への名前解決と HTTPS を確認。失敗時は Job Run の直接取込セルのログを確認し、経路または固定版の整合性を解決後に再実行。ドライバーとワーカーで Oracle JDBC Thin を利用できること、ADB の SERVER / LOW 接続先を名前解決して TLS 接続できることを確認。Credential Store に AIDP_DEMO の資格情報を登録|
 |実行者|片付け|AIDP の実行停止と各資産の削除、バケット内オブジェクト・PAR・未完了アップロードの一覧、デモファイルの削除、ADB・AIDP・バケットの一覧参照権限を確認|
 
 ## 資格情報の確認と再開
@@ -31,7 +31,7 @@ AIDP AI Agent を採用した場合は[追加構成と権限](agent.md)も確認
 
 ## 公開と再実行
 
-`run` は固定した取得先・SHA-256 と処理コードを含む Notebook を送信します。AIDP が実行ごとに `runs/<UUID>/raw/` に公開 CSV の原本を保存し、同じ配下に Bronze、Silver、Gold を保存します。JDBC の書き込みは1パーティション、1バッチ最大1,000行です。転送用ファイルは作りません。
+合成案件は[承認したデータ設計](test-data.md)の生成コードと選択した規模を Notebook に含めます。練習2題では固定した取得先・SHA-256 を含めます。AIDP が実行ごとに `runs/<UUID>/raw/` に合成または公開 CSV の原本を保存し、同じ配下に Bronze、Silver、Gold を保存します。JDBC の書き込みは1パーティション、1バッチ最大1,000行です。転送用ファイルは作りません。
 
 Spark は集計（A）、明細（E）、確認行（P）を実行固有のバッチ ID で DEMO_STAGE に追加します。DEMO_PUBLISH は P が1件であること、集計・明細の件数と指標を確認し、実テーブルと受領記録をまとめて更新します。0件への更新も同じ手順です。失敗バッチは公開されず、再実行には新しい ID を使います。デモごとに同時実行を避けてください。
 

@@ -32,12 +32,15 @@ def snapshot_id(spec, scenario):
         scenario,
         adapter(spec["template"]).transform_source(),
     ]
+    if "data_plan" in spec:
+        from .data_plan import selected
+        identity.append(selected(spec))
     return digest(json.dumps(identity, sort_keys=True).encode())[:24]
 
 
 def adapter(name):
     from .practice import Practice
 
-    if name not in ("renewal", "maintenance"):
+    if name not in ("renewal", "maintenance", "monthly"):
         raise ValueError("未対応の題材です。合意した仕様に対応する実装を用意してください")
     return Practice(name)

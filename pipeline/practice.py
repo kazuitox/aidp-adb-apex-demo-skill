@@ -1,4 +1,4 @@
-"""公開サンプル2題の共通アダプター。"""
+"""公開サンプルと合成データの共通アダプター。"""
 import inspect
 from importlib import import_module
 
@@ -13,7 +13,8 @@ class Practice:
 
     def __init__(self, name):
         self.module = import_module("scenarios." + name)
-        self.EXAMPLE = self.module.EXAMPLE
+        self.EXAMPLE = getattr(self.module, "EXAMPLE", None)
+        self.synthetic = hasattr(self.module, "generate")
         source = read(ROOT / "pipeline/sources.json")
         prefix = "https://raw.githubusercontent.com/oracle-samples/oracle-aidp-samples/" + source["commit"] + "/"
         self.files = {}
@@ -29,6 +30,12 @@ class Practice:
         if type(value) is not int or not 0 <= value <= m.LIMIT:
             raise ValueError(f"{m.KEY}: 0～{m.LIMIT} の整数を指定してください")
 
+        if self.synthetic:
+            from .data_plan import selected
+            selected(spec)
+        elif "data_plan" in spec or "data_approval" in spec:
+            raise ValueError("公式サンプルに合成データ計画を指定できません")
+
     def transform_source(self):
         return inspect.getsource(samples) + inspect.getsource(self.module) + str(self.files)
 
@@ -36,7 +43,8 @@ class Practice:
         self.validate(spec)
         if phase not in self.SCENARIOS:
             raise ValueError(phase)
-        return self.module.expected(phase, spec["rule"][self.module.KEY])
+        args = [spec["data_plan"]] if self.synthetic else []
+        return self.module.expected(phase, spec["rule"][self.module.KEY], *args)
 
     def expectations(self, spec):
         return {p: self.expected(spec, "updated" if p == "replay" else p)
@@ -48,7 +56,10 @@ class Practice:
 
     def render(self, cfg, version, scenario, spec):
         from .notebook import render
-        return render(dict(cfg, template=spec["template"], rule=spec["rule"], showcase=spec["showcase"]), version, scenario)
+        fields = ["template", "rule", "showcase"]
+        if self.synthetic:
+            fields.extend(["data_plan", "data_approval", "decision", "assumptions"])
+        return render(dict(cfg, **{k: spec[k] for k in fields}), version, scenario)
 
     def local_run(self, spec, scenario, root, spark):
         from .local import run
@@ -79,18 +90,26 @@ class Practice:
 
     def presentation(self, spec, scenario, report):
         m = self.module
-        period, inputs, join, rule, focus = m.explain(scenario, spec["rule"][m.KEY])
+        from .data_plan import selected
+        args = selected(spec) if self.synthetic else ()
+        period, inputs, join, rule, focus = m.explain(scenario, spec["rule"][m.KEY], *args)
+        volume, origin = "3 CSV", "3 ファイル"
+        if self.synthetic:
+            info = m.describe(*args)
+            volume = f'{info["合計行数"]:,} 行'
+            origin = f'{info["対象マスタ"]:,}対象 × {info["月数"]}か月'
+            inputs = "合成 ｜ " + inputs
         count = f'{report["alerts"]} {m.UNIT}'
         total = f'{report["total"]:,}'
         candidates = ", ".join(report["details"]) or "該当する対象はありません"
         first = next(iter(report["details"]), None)
         return {
             "title": m.TITLE, "lead": period + " ｜ " + rule, "focus": focus,
-            "metrics": [("入力", "3 CSV", inputs), ("要確認対象", count, period),
+            "metrics": [("入力", volume, inputs), ("要確認対象", count, period),
                         (m.METRIC, total, "対象ごとの値を合算")],
             "flow_title": "AIDP でデータを統合し、APEX で判定根拠を確認",
             "trace": f"{period} ｜ {rule}",
-            "storage": [("CSV 原本", "専用バケット", inputs, "3 ファイル", "実行別に保存")],
+            "storage": [("CSV 原本", "専用バケット", inputs, origin, "実行別に保存")],
             "aidp": [("Bronze", "原本を取込", "各 CSV の列を保持", "3 種類", "Parquet"),
                      ("Silver", "型を統一", join, "ID ごとに整理", "重複除去"),
                      ("Gold", "対象を抽出", "条件に合う対象と根拠を集計", count, "集計・明細")],

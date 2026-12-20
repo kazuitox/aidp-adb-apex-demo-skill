@@ -1,0 +1,28 @@
+{
+  "template": "monthly",
+  "audience": "定額制サービスの顧客担当者",
+  "observation": "月間視聴時間と未解決の問い合わせ件数",
+  "decision": "利用が急減した顧客のうち、先に連絡する相手を選ぶ",
+  "showcase": "直近月の視聴時間が落ち、問い合わせが残った顧客を2件追加する",
+  "rule": {"change_pct": 40},
+  "assumptions": ["視聴時間が前月比40%以上減少し未解決が2件以上なら要確認", "解約確率を予測するモデルではない"],
+  "confirmed": [],
+  "data_plan": {
+    "method": "aidp_synthetic",
+    "entity": "顧客",
+    "measure": "視聴時間（分）",
+    "event": "未解決問い合わせ",
+    "direction": "減少",
+    "start": "2026-01-01",
+    "seed": 42,
+    "initial": 2,
+    "added": 2,
+    "recommended": "B",
+    "reason": "半年分の履歴で通常月と直近月の変化を比較でき、年単位の案より再実行が軽い",
+    "options": [
+      {"entities": 100, "months": 3, "purpose": "少量で画面と動作を確認"},
+      {"entities": 1000, "months": 6, "purpose": "半年分の履歴と変動を説明"},
+      {"entities": 5000, "months": 12, "purpose": "年間の明細を使って加工規模を説明"}
+    ]
+  }
+}

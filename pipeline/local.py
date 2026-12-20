@@ -6,6 +6,8 @@ from .spec import adapter, snapshot_id
 
 def run(spec, scenario, root, spark):
     business = adapter(spec["template"])
+    if business.synthetic:
+        raise ValueError("合成データは AIDP 内で生成します。run を使用してください")
     model = business.module
     version = snapshot_id(spec, scenario)
     out = root / version

@@ -9,6 +9,9 @@ from pathlib import Path
 from pipeline.spec import ROOT, adapter, digest, read, specification
 
 BUSINESS_FIELDS = (
+    "template",
+    "rule",
+    "data_plan",
     "subject",
     "audience",
     "observation",
@@ -42,10 +45,10 @@ def discovery(memo, destination, facts):
 
 def save_brief(memo, destination, facts):
     business = adapter(facts.get("template"))
-    spec = read(ROOT / business.EXAMPLE)
+    spec = read(ROOT / business.EXAMPLE) if business.EXAMPLE else {"template": facts["template"]}
     for key in ("audience", "observation", "decision", "showcase", "assumptions", "rule"):
         spec[key] = facts[key]
-    for key in ("design", "subject", "screen", "raw_data", "processing"):
+    for key in ("data_plan", "data_approval", "design", "subject", "screen", "raw_data", "processing"):
         if key in facts:
             spec[key] = facts[key]
     spec["source"] = {
@@ -55,6 +58,8 @@ def save_brief(memo, destination, facts):
     }
     if not isinstance(spec["source"]["confirmed"], list):
         raise ValueError("confirmed は確認済みの業務事項の配列です")
+    if business.synthetic and not any(isinstance(s, str) and s.strip() for s in facts["confirmed"]):
+        raise ValueError("生成方法と選択した案について利用者の回答を confirmed に記録してください")
     spec["expected"] = business.expectations(spec)
     save_new(destination, spec, specification)
     return spec
@@ -62,15 +67,27 @@ def save_brief(memo, destination, facts):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--memo", required=True, type=Path)
+    parser.add_argument("--memo", type=Path)
+    parser.add_argument("--propose-data", action="store_true")
+    parser.add_argument("--confirm-data", help="利用者が設計と規模を承認した案の確認コード")
     parser.add_argument("--facts", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--out", type=Path)
     parser.add_argument(
         "--build-spec", action="store_true", help="合意済みの template を使い実行仕様を生成"
     )
     args = parser.parse_args()
     facts = read(args.facts)
+    if args.propose_data:
+        from pipeline.data_plan import proposal
+        print(json.dumps(proposal(facts), ensure_ascii=False, indent=2))
+        raise SystemExit
+    if not args.memo or not args.out:
+        parser.error("--memo と --out を指定してください")
     if args.build_spec:
+        if adapter(facts.get("template")).synthetic:
+            if not args.confirm_data:
+                parser.error("利用者が選択・確認した案の --confirm-data が必要です")
+            facts["data_approval"] = {"choice": args.confirm_data.split("-")[0], "code": args.confirm_data}
         print(json.dumps(save_brief(args.memo, args.out, facts)["expected"], ensure_ascii=False))
     else:
         discovery(args.memo, args.out, facts)

@@ -65,7 +65,23 @@ $aidp-demo 営業担当者が今週連絡すべき顧客を選ぶデモを作り
 契約更新が近い顧客の利用状況と問い合わせ状況を、同じ画面で確認したいです。
 ```
 
-実装済みの題材は上の2つです。別の業務を選ぶ場合は、[ヒアリングの進め方](START.md)に沿って要件を整理し、必要な処理や画面を追加します。
+### テストデータの方法と規模を選ぶ
+
+**手元にデータがなくても始められます。** Codex が画面の期待結果から必要な表、項目、関連性、通常時と変化後のデータを提案します。新規案件では AIDP 内での合成を第一候補にし、利用可能な既存データや公式サンプルも検討します。
+
+例えば「動画配信サービスで、視聴時間が減り問い合わせも残っている顧客を探したい」と伝えると、次のように **件数と期間の3案** を比較できます。
+
+|案|顧客数|期間|視聴実績・問い合わせ集計|原本の合計|用途|
+|---|---:|---|---:|---:|---|
+|A|100人|3か月|各300行|700行|短時間で動作を確認|
+|B（この例の推奨）|1,000人|6か月|各6,000行|13,000行|半年分の通常月と直近月の違いを説明|
+|C|5,000人|12か月|各60,000行|125,000行|年間のデータを使った加工規模を説明|
+
+合計には顧客マスタを含みます。B は通常月の履歴を保ちながら C より処理量を抑えられます。例では視聴時間が前月比40%以上減り、未解決の問い合わせが2件以上の顧客が **2人 → 4人 → 再実行でも4人** になります。
+
+「B で、その方法で生成してください」のように回答します。別の規模も指定できます。**生成方法と規模に同意した後**、OCI の作成承認を別途行い、AIDP Notebook が固定シードで原本を生成します。PC はデータを生成・中継しません。
+
+月次の増減と事象件数の照合は実装済みです。別のデータ構造や機械学習が必要な場合は、Codex が案件に合わせて生成・加工・画面・検証処理を追加します。[設計と実行手順](docs/test-data.md)・[未承認の要件例](examples/monthly-facts.json)
 
 ## AI 機能の選び方
 
@@ -152,7 +168,7 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 | --- | --- |
 | OCI 管理者 | リージョン、コンパートメント OCID、Object Storage の namespace、サービス上限。[AIDP サービス用ポリシー](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/iam-policies-oracle-ai-data-platform.html)を利用者の権限とは別に設定 |
 | AIDP 管理者 | 実行者に Workbench のワークスペース、計算環境、Notebook、ジョブの操作と Credential Store の利用を許可。AIDP の実行主体に専用バケットの一覧・読書き・必要な削除を許可 |
-| ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、AIDP から GitHub へ HTTPS、PC と AIDP から ADB へ TLS。両方の出口 CIDR を確認して接続元を限定 |
+| ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、練習時は AIDP から GitHub へ HTTPS、PC と AIDP から ADB へ TLS。両方の出口 CIDR を確認して接続元を限定 |
 
 [管理者向けの事前準備と接続経路](docs/operations.md#作成前に揃えるもの)も確認してください。上記の IAM・ネットワーク設定は専用スタックの作成対象に含まれません。
 
@@ -266,7 +282,7 @@ APEX の画面検証が完了すると、次の4枚を画像付きの HTML フ�
 
 1. **デモシナリオ**で、誰が何を判断するかと今回の件数を紹介します。
 2. **環境構成図**で、リージョン、計算環境、ストレージ、ADB、APEX と JDBC の接続経路を示します。
-3. **データの流れ**で、公開 CSV のデータを原本から Gold、ADB、画面まで追います。
+3. **データの流れ**で、合成データや公開 CSV を原本から Gold、ADB、画面まで追います。
 4. **APEX の実画面**で、検証時のスクリーンショットと操作の順番を示します。
 
 左右キーでページを送り、「印刷」で PDF に保存できます。環境の削除後も閲覧できます。共有前に業務要件、環境名、画像に写っている内容を確認してください。
@@ -323,7 +339,7 @@ python demo.py destroy --env env/oci.local.json --approve DELETE_CODE
 <details>
 <summary>取得元・判定条件・各層の処理を見る</summary>
 
-`run` では AIDP Notebook のドライバーが [oracle-aidp-samples](https://github.com/oracle-samples/oracle-aidp-samples) から題材ごとに3つの CSV を HTTPS で取得します。[固定コミットと SHA-256](pipeline/sources.json) を検証し、失敗時は公開を停止します。PC での中継や手動アップロードはありません。
+練習2題の `run` では AIDP Notebook のドライバーが [oracle-aidp-samples](https://github.com/oracle-samples/oracle-aidp-samples) から題材ごとに3つの CSV を HTTPS で取得します。[固定コミットと SHA-256](pipeline/sources.json) を検証し、失敗時は公開を停止します。PC での中継や手動アップロードはありません。
 
 - [Weekly Business Review](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-hub/agent-samples/weekly-business-review/sample_data) の契約更新、利用状況、サポート情報（各15行）を顧客と週で結合します。対象週に更新まで120日以内、利用増減率が負、未解決エスカレーション2件以上をすべて満たす顧客を抽出します。既存のリスク評価とは別の練習用判定です。2週分を毎回読み、指定週だけを公開します。欠落した顧客は改善と判定しません。
 - [Utility Operator](https://github.com/oracle-samples/oracle-aidp-samples/tree/main/ai/agent-flows/visual-flow/utility-operator/data/Database_Tables) の設備25件、点検60件、作業指示40件を使います。最新点検に不具合があり、完了済みも含め作業指示が一度もない設備を供給先数順に示します。追加の指示は Silver でのみ生成します。供給先数の合計は延べ数です。

@@ -14,7 +14,10 @@ def render(cfg, version, scenario):
     business.validate(cfg)
     model = business.module
     n = cfg["rule"][model.KEY]
-    period, inputs, join, rule, focus = model.explain(scenario, n)
+    from .data_plan import selected
+    args = selected(cfg) if business.synthetic else ()
+    period, inputs, join, rule, focus = model.explain(scenario, n, *args)
+    predicate = model.condition(n, *args[:1])
 
     def cell(kind, body):
         content = {
@@ -32,22 +35,43 @@ def render(cfg, version, scenario):
     cell("markdown", f"# {model.TITLE} ｜ {period}\n{cfg['showcase']}\n\n{focus}")
     cell("code", "spark.conf.set('spark.sql.session.timeZone', 'UTC')\n"
          f"snapshot_id = {version!r}\nbase = {prefix!r} + 'runs/' + {run_prefix!r}")
-    cell("markdown", "## Oracle 公式 CSV の直接取込\n"
-         f"{inputs}を Oracle GitHub の固定版から HTTPS で取得し、SHA-256 を検証します。"
-         "ファイル名とバイト数を確認してください。")
-    cell("code", inspect.getsource(samples.datasets)
-         + f"\noriginals = datasets({business.files!r})\n"
-         + "for name, body in originals.items(): print(name, len(body))")
+    checks = ""
+    verify = ""
+    if business.synthetic:
+        plan, option = args
+        info = model.describe(plan, option)
+        params = {key: plan[key] for key in ("entity", "measure", "event", "seed", "direction", "start",
+                                              "initial", "added")}
+        size = {key: option[key] for key in ("months", "entities")}
+        cell("markdown", "## AIDP 内でテストデータを生成\n"
+             f"{period}、{inputs}の3表、計{info['合計行数']:,}行。固定シードで通常の月次変動を再現します。"
+             f"直近月の変動と事象を初回{plan['initial']}件、変化後はさらに{plan['added']}件設定します。"
+             "実績だけ変化する対照例も含みます。各原本の SHA-256 を再実行時に比較できます。")
+        cell("code", inspect.getsource(model.generate)
+             + f"\nimport hashlib\nsize = {size!r}\noriginals = generate({params!r}, size, {scenario!r})\n"
+             + "for name, body in originals.items(): print(name, hashlib.sha256(body).hexdigest())")
+        checks = "\n" + inspect.getsource(model.check_raw) + f"\ncheck_raw(raw, size, {plan['start']!r})"
+        expected = business.expected(cfg, scenario)
+        verify = (f"\nactual = [(r.alert_id, r.metric_value) for r in ev.take({len(expected) + 1})]"
+                  + f"\nif len(actual) != {len(expected)} or dict(actual) != {expected!r}:"
+                  + "\n    raise ValueError('合成データの判定結果が期待値と異なるため公開を停止します')")
+    else:
+        cell("markdown", "## Oracle 公式 CSV の直接取込\n"
+             f"{inputs}を Oracle GitHub の固定版から HTTPS で取得し、SHA-256 を検証します。"
+             "ファイル名とバイト数を確認してください。")
+        cell("code", inspect.getsource(samples.datasets)
+             + f"\noriginals = datasets({business.files!r})\n"
+             + "for name, body in originals.items(): print(name, len(body))")
     cell("markdown", "## Bronze\n専用バケットの raw に原文を保存し、各 CSV を文字列のまま Parquet に変換します。先頭2行で列を確認します。")
     cell("code", inspect.getsource(samples.bronze)
-         + "\nraw = bronze(spark, originals, base)\nfor frame in raw.values(): frame.show(2)")
+         + "\nraw = bronze(spark, originals, base)\nfor frame in raw.values(): frame.show(2)" + checks)
     cell("markdown", f"## Silver\n重複行を除去し、{join}。数値型と対象 ID を確認します。{period}。")
     cell("code", inspect.getsource(model.transform) + "\n" + inspect.getsource(samples.silver)
          + f"\ndata = silver(spark, raw, transform, {scenario!r}, base)\ndata.show(truncate=False)")
     cell("markdown", f"## Gold\n{rule}。対象別に集計し、{model.METRIC}と根拠明細を確認します。")
     cell("code", inspect.getsource(samples.gold)
-         + f"\nev = gold(spark, data, {model.condition(n)!r}, base)\n"
-         + "spark.read.parquet(base + '/gold/alerts').show()\nev.show(truncate=False)")
+         + f"\nev = gold(spark, data, {predicate!r}, base)\n"
+         + "spark.read.parquet(base + '/gold/alerts').show()\nev.show(truncate=False)" + verify)
     cell(
         "markdown",
         "## ADB に公開する\nGold の集計・明細と確認用1行を Spark JDBC で DEMO_STAGE に直接書き込みます。ADB が件数と指標を検証し、実テーブルを更新します。最後の件数を APEX と照合してください。",
@@ -69,6 +93,8 @@ def preview(spec, scenario, directory):
     """実機がないときも 利用者 が同一の加工セルを実行・説明できるファイルを生成する。"""
     from .spec import snapshot_id
 
+    if adapter(spec["template"]).synthetic:
+        raise ValueError("合成データの Notebook は承認後に AIDP の run で実行してください")
     directory.mkdir(parents=True, exist_ok=True)
     version = snapshot_id(spec, scenario)
     nb = render(

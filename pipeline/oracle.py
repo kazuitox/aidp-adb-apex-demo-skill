@@ -97,12 +97,16 @@ def deploy(cfg, loader_pass, release, wid):
 def customize(source, model):
     from pathlib import Path
 
-    renewal = model.KEY == "days_to_renewal"
+    entity, metric = {
+        "days_to_renewal": ("顧客・担当者", "ARR（USD）"),
+        "min_customers": ("設備・地域", "供給先数"),
+        "change_pct": ("対象名", "直近実績"),
+    }[model.KEY]
     for path in Path(source).rglob("*.apx"):
         text = path.read_text(encoding="utf-8")
         text = text.replace("業務フォロー管理", model.TITLE)
-        text = text.replace("顧客・担当者 / 設備・地域", "顧客・担当者" if renewal else "設備・地域")
-        text = text.replace("ARR（USD）/ 供給先数", "ARR（USD）" if renewal else "供給先数")
+        text = text.replace("顧客・担当者 / 設備・地域", entity)
+        text = text.replace("ARR（USD）/ 供給先数", metric)
         text = text.replace("指標合計", model.METRIC)
         path.write_text(text, encoding="utf-8")
 
