@@ -7,7 +7,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import agent, passwords, lakehouse, oracle, publish, wallet
-from .resource_manager import KINDS, TF_KEYS, kinds, Manager, bundle, config_hash, fingerprint, require_approval
+from .resource_manager import inspect_state, KINDS, TF_KEYS, kinds, Manager, bundle, config_hash, fingerprint, require_approval
 from .slides import write_slides
 from .spec import ROOT, adapter, digest, read, snapshot_id
 from .workbench import Workbench, compute_config
@@ -29,6 +29,7 @@ COST = (
     "Object Storage の保管・リクエスト・転送。契約単価と起動時間で変動します。"
 )
 GUIDE = {
+    "カタログ確認": "対象 ALH と外部カタログの対応、権限、同期、各経路を確認してください。",
     "Wallet": "SINGLE Wallet 生成権限、端末の資格情報ストア、保存先権限を確認してください。秘密値を共有しないでください。",
     "DB検証": "db_checks で ADMIN、TCPS/LOW、Python、SQLcl、APEX 権限と管理画面を個別に確認してください。",
     "Spark経路": "外部カタログと直接 JDBC を分け、専用 Compute のドライバー・ワーカーの検証記録を確認してください。",
@@ -91,12 +92,12 @@ def require(cfg, keys):
 
 
 def agent_summary(cfg):
-    if not cfg.get("agent_plan"):
+    if lakehouse.mode(cfg) == "standard":
         return {"課金範囲": COST}
     return {
         **lakehouse.terms(cfg),
-        "AI Agent": cfg["agent_plan"],
-        "課金範囲": COST + "AI Compute の稼働、モデル推論、ツール利用が追加対象です。",
+        "AI Agent": cfg.get("agent_plan"),
+        "課金範囲": COST + "AI Compute、Generative AI 推論、Embedding、Rerank、ツールは利用分を追加。",
     }
 
 
@@ -274,6 +275,8 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         or (adb.freeform_tags or {}).get("DemoInstance") != state["instance"]
     ):
         raise ValueError("ADB の所有タグが一致しません")
+    if method == "aidp_new":
+        lakehouse.check_shared(state, infra)
     cfg.pop("_client_connect", None)
     if getattr(adb, "is_mtls_connection_required", False):
         done()
@@ -289,11 +292,22 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     done()
     if method != "standard" or "_client_connect" in cfg or state["action"] == "verify-db":
         stage("DB検証")
-        cfg.setdefault("verify_admin_ui", state.get("action") == "verify-db")
+        cfg.setdefault("verify_admin_ui", method == "aidp_new" or state.get("action") == "verify-db")
         checks = oracle.diagnostics(cfg, admin, state, save)
         done()
+        if method in ("aidp_new", "terraform_dw"):
+            stage("カタログ確認")
+            wb = Workbench(cfg, infra["aidp"], signer)
+            checks["外部カタログ"] = wb.catalog_review(adb.id)
+            state["catalog_review"] = checks["外部カタログ"]
+            save()
+            done()
         if method == "existing" or state.get("action") == "verify-db":
             return {"検証": checks, "業務書込": False, "実測": state.get("observed_db")}
+    if method in ("aidp_new", "terraform_dw"):
+        stage("Spark経路")
+        publish.check_routes(state["catalog_review"])
+        done()
     if "_client_connect" in cfg:
         stage("Spark経路")
         cfg["dsn"] = publish.spark_target(cfg, adb)
@@ -301,8 +315,11 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     stage("端末の資格情報")
     loader, viewer = passwords.prepare(state, save)
     done()
+    if method == "aidp_new":
+        cfg["_schema_record"] = (state, save)
     stage("スキーマ")
     release, wid = business.prepare_database(cfg, admin, loader, viewer)
+    cfg.pop("_schema_record", None)
     done()
     version = snapshot_id(spec, scenario)
     wb = Workbench(cfg, infra["aidp"], signer)
@@ -332,6 +349,9 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         done()
     stage("画面")
     app_id = business.deploy(cfg, loader, release, wid)
+    if method == "aidp_new":
+        state["app_binding"] = dict(adb=adb.id, workspace=wid, app=app_id, schema="AIDP_DEMO")
+        save()
     done()
     stage("照合")
     observations = business.verify_database(cfg, loader, spec, scenario, version)
@@ -382,6 +402,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
 
 def execute(args, spec):
     cfg = read(args.env)
+    cfg.pop("_schema_record", None)
     name = cfg.get("demo_id") or "unconfigured"
     if not re.fullmatch(r"[a-z][a-z0-9]{3,11}", name) or cfg["platform"] not in ("oci", "alloy"):
         raise ValueError("環境名または demo_id が不正です")
@@ -410,7 +431,7 @@ def execute(args, spec):
                 state["completed"].append(state["stage"])
             save()
 
-        if args.action == "inspect-ai":
+        if args.action in ("inspect-ai", "inspect-catalog"):
             if (state.get("mode") not in ("aidp_new", "existing", "terraform_dw")
                     or state.get("target") != [cfg[k] for k in ("region", "compartment_id", "namespace", "demo_id")]
                     or state.get("approved_endpoint", state.get("monitor_endpoint")) != cfg["aidp_endpoint"]):
@@ -421,6 +442,26 @@ def execute(args, spec):
             try:
                 manager = Manager(cfg, state, save)
                 manager.check()
+                if args.action == "inspect-catalog":
+                    if not state.get("resource_ids") or state.get("cleanup_started") or state.get("deleted"):
+                        raise ValueError("構築済みの AI 環境が必要です")
+                    if state["mode"] != lakehouse.mode(cfg) or state.get("existing_adb_id") != cfg.get("existing_adb_id"):
+                        raise ValueError("作成方式が一致しません")
+                    if cfg["platform"] == "alloy":
+                        alloy_ready(cfg, "カタログ確認")
+                    ids, _ = inspect_state(manager, manager.tf_state())
+                    if ids != state["resource_ids"]:
+                        raise ValueError("構築時の対象と一致しません")
+                    aidp = ids.get("aidp") or state["sdk_aidp"]
+                    lakehouse.owned_platform(manager, aidp)
+                    adb = ids.get("adb") or state.get("existing_adb_id")
+                    if state["mode"] == "aidp_new":
+                        adb = lakehouse.linked(manager, aidp).id
+                    wb = Workbench(dict(cfg, aidp=aidp), aidp, manager.ai.base_client.signer)
+                    report = wb.catalog_review(adb)
+                    state["catalog_review"] = report
+                    save()
+                    return report
                 result = lakehouse.observe(manager)
                 tainted = any(i.get("status") == "tainted" for r in manager.tf_state()["resources"] for i in r["instances"])
             except Exception as exc:
@@ -444,7 +485,8 @@ def execute(args, spec):
                 save()
                 return {"承認コード": code, "実測": state.get("observed_db"), "対象": state["resource_ids"],
                         "承認済み AI 構成": state.get("approved_agent"), "Spark": state.get("approved_compute"),
-                        "追加実行": "SINGLE Wallet・DB 認証、スキーマと APEX、Spark・AI Compute、Agent 配備、推論費用",
+                        "共用 DB": state.get("db_link", {}).get("adb"), "経路確認": state.get("catalog_review"),
+                        "追加実行": "SINGLE Wallet・DB 認証、スキーマと APEX、Spark、採用時のみ AI Compute・Agent 配備・推論費用",
                         "シナリオ": scenario, "Spark 経路": cfg.get("spark_mtls", {}).get("mode", "未指定")}
             check = state.get("run_approval", {})
             require_approval(check.get("code"), args.approve)
@@ -592,7 +634,7 @@ def execute(args, spec):
                     "Codex が対象環境の公式資料と doctor の読み取り結果を照合し、該当工程の方式・根拠・日付を確認します。"
                 )
             save()
-            if (step == "Spark経路" or isinstance(exc, TimeoutError)
+            if (step in ("Spark経路", "カタログ確認") or isinstance(exc, TimeoutError)
                     or (step == "基盤作成" and not state.get("recovery_required") and "resume" in safe_error)):
                 raise SystemExit("検証・監視を保留しています。再作成しません。\n" + json.dumps(state["pause"], ensure_ascii=False, indent=2))
             title = (

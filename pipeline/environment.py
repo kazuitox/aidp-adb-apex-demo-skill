@@ -3,6 +3,7 @@ class Unconfirmed(RuntimeError):
 
 
 STEPS = {
+    "カタログ確認": "workbench",
     "DB検証": "apex",
     "Spark経路": "transfer",
     "Wallet": "wallet",

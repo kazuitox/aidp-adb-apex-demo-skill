@@ -32,6 +32,32 @@ def sqlcl(script, cwd=ROOT):
     return result.stdout
 
 
+def ensure_business_user(c, cfg, loader_pass):
+    exists = scalar(c, "select count(*) from dba_users where username='AIDP_DEMO'")
+    workspace = scalar(c, "select count(*) from apex_workspaces where workspace='AIDP_DEMO'")
+    record = cfg.get("_schema_record")
+    if record:
+        state, save = record
+        if state.get("mode") != "aidp_new" or state["db_link"]["adb"] != cfg["adb"]:
+            raise ValueError("専用 ALH の確認が必要です")
+        previous = state.get("business_schema")
+        if exists or workspace or previous:
+            if not exists or not previous or previous["adb"] != cfg["adb"]:
+                raise ValueError("同名スキーマ・Workspace の所有を確認できません")
+            if previous["uid"] != scalar(c, "select user_id from dba_users where username='AIDP_DEMO'"):
+                raise ValueError("業務ユーザーの識別子が変わりました")
+            if workspace and previous.get("workspace") != scalar(
+                    c, "select workspace_id from apex_workspaces where workspace='AIDP_DEMO'"):
+                raise ValueError("同名 Workspace を流用できません")
+    if not exists:
+        c.execute('create user AIDP_DEMO identified by "' + loader_pass + '" quota 100M on data')
+        if record:
+            state["business_schema"] = dict(adb=cfg["adb"], name="AIDP_DEMO",
+                uid=scalar(c, "select user_id from dba_users where username='AIDP_DEMO'"))
+            save()
+    c.execute("grant create session, create table, create procedure to AIDP_DEMO")
+
+
 def schema(cfg, admin_pass, loader_pass, viewer_pass):
     import oracledb
 
@@ -43,14 +69,16 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         release = ".".join(version.split(".")[:2])
         if release not in ("26.1", "26.2"):
             raise RuntimeError(f"対象 APEX {version} 用のエクスポートが必要です。対応版は 26.1 / 26.2")
-        if not scalar(c, "select count(*) from dba_users where username='AIDP_DEMO'"):
-            c.execute('create user AIDP_DEMO identified by "' + loader_pass + '" quota 100M on data')
-        c.execute("grant create session, create table, create procedure to AIDP_DEMO")
+        ensure_business_user(c, cfg, loader_pass)
         if not scalar(c, "select count(*) from apex_workspaces where workspace='AIDP_DEMO'"):
             c.execute(
                 "begin apex_instance_admin.add_workspace(p_workspace=>'AIDP_DEMO',p_primary_schema=>'AIDP_DEMO'); end;"
             )
         wid = scalar(c, "select workspace_id from apex_workspaces where workspace='AIDP_DEMO'")
+        if cfg.get("_schema_record"):
+            state, save = cfg["_schema_record"]
+            state["business_schema"]["workspace"] = wid
+            save()
         c.callproc("apex_util.set_security_group_id", [wid])
         if (
             scalar(
@@ -68,6 +96,8 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         admin.commit()
     with oracledb.connect(user="AIDP_DEMO", password=loader_pass, **connection(cfg)) as conn:
         c = conn.cursor()
+        if scalar(c, "select sys_context('USERENV','CURRENT_SCHEMA') from dual") != "AIDP_DEMO":
+            raise ValueError("業務専用スキーマ以外にテーブルは作成できません")
         for ddl in re.split(r"(?m)^/\s*$", (ROOT / "db/schema.sql").read_text()):
             ddl = ddl.strip()
             if not ddl:
@@ -142,6 +172,11 @@ def import_app(cfg, loader_pass, wid, app, work):
             != 1
         ):
             raise RuntimeError("APEX の配備先にダッシュボードが見つかりません")
+        if scalar(c, """select count(*) from apex_applications where application_id=:a
+                and workspace='AIDP_DEMO' and owner='AIDP_DEMO'""", a=app_id) != 1:
+            raise ValueError("APEX 解析スキーマが一致しません")
+        for table in ("demo_alerts", "demo_evidence"):
+            c.execute(f"select 1 from {table} where 1=0")
         return int(app_id)
 
 
@@ -181,6 +216,8 @@ def diagnostics(cfg, admin, state, save):
         passed("APEX_ADMINISTRATOR_ROLE", scalar(c, "select count(*) from session_roles where role='APEX_ADMINISTRATOR_ROLE'") == 1)
         passed("APEX_INSTANCE_ADMIN", scalar(c, """select count(*) from all_procedures
             where object_name='APEX_INSTANCE_ADMIN' and procedure_name='ADD_WORKSPACE'""") > 0)
+        if cfg.get("aidp_ai") or cfg.get("agent"):
+            passed("CREATE USER", scalar(c, "select count(*) from session_privs where privilege='CREATE USER'") == 1)
     output = sqlcl(login(cfg, "ADMIN", admin) +
                    "set heading off\nselect 1 from dual;\nselect 'CHECK_'||user from dual;")
     passed("SQLcl SELECT 1", bool(re.search(r"(?m)^\s*1\s*$", output)) and "CHECK_ADMIN" in output)

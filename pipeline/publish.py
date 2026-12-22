@@ -93,6 +93,14 @@ def publish(spark, aidputils, cfg, gold_path, snapshot_id):
         conn.close()
 
 
+def check_routes(report):
+    for op, route in report["経路"].items():
+        if not route["証跡あり"]:
+            raise ValueError(f"{op} の実機証跡不足。同じ ALH の接続・権限・Wallet を確認してください")
+        if op == "write" and route["方式"] != "jdbc":
+            raise ValueError("標準 Notebook の公開は JDBC 専用です。選択経路のステージング実装を先に検証してください")
+
+
 def spark_target(cfg, adb):
     """端末の接続別名やパスを Spark JDBC 設定に流用しない。"""
     import re

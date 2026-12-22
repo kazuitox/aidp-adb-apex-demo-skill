@@ -36,7 +36,7 @@ $aidp-demo 標準の練習を始めてください。契約更新の要件例を
 | Resource Manager | 1デモにつき専用スタック1件。Terraform で以下の基盤を管理 |
 | AIDP | 既定ワークスペース、Spark ドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）、Notebook、ジョブ |
 | Object Storage | 非公開バケット1個。原本と Bronze・Silver・Gold を保存 |
-| ADB・APEX | 通常は 2 ECPU・20 GB・自動拡張なし。AI Agent の新規 Lakehouse は 2 ECPU・1 TB・CPU 自動拡張ありを想定。解析スキーマ、実テーブル、APEX ワークスペースとアプリ |
+| ADB・APEX | 通常は 2 ECPU・20 GB・自動拡張なし。AIDP の AI 機能用 Lakehouse は 2 ECPU・1 TB・CPU 自動拡張ありを想定。解析スキーマ、実テーブル、APEX ワークスペースとアプリ |
 
 実際の仕様と課金範囲は対象リージョンの提供条件と作成計画で確認します。[データ加工の詳細](#oracle-公式サンプルを-aidp-から直接取り込む)
 
@@ -93,6 +93,31 @@ $aidp-demo 営業担当者が今週連絡すべき顧客を選ぶデモを作り
 | 画面から前週との差を質問 | 必要な履歴を ADB に保存して Select AI で集計 |
 | 複数のツールで根拠を調べて回答 | AIDP Agent Flows。処理の流れを図で説明できる **CANVAS** を優先 |
 
+### AIDP の AI 機能を使う場合
+
+新規の Agent・RAG・ナレッジベースは **1デモ・1スタック・1 ALH** が標準です。AIDP が作成する Autonomous AI Lakehouse（ALH）に業務データと Gold を格納し、同じ DB の APEX で表示します。ALH は1台分の費用がかかります。
+
+```mermaid
+flowchart TB
+  RM[Resource Manager / Terraform] -->|作成| A[AIDP]
+  RM -->|作成| O[Object Storage]
+  A -->|自動作成| DB
+  A --> S[Spark]
+  O <-->|原本・Bronze・Silver・Gold| S
+  subgraph DB[Autonomous AI Lakehouse 1台]
+    M[AI 管理領域・ベクトル]
+    B[業務専用 AIDP_DEMO] -->|PL/SQL 公開| G[Gold・業務表・履歴]
+    G --> P[同じ DB の APEX]
+  end
+  S -->|JDBC 検証後にステージング| B
+  A -->|AI 機能| M
+  A -.->|検証済みの外部カタログで参照| G
+```
+
+Agent を伴わない AIDP の AI 機能は環境 JSON で `"aidp_ai": true` を指定します。これは基盤の選択です。RAG の索引やデータ連携は案件別に設計します。ADB 側だけの AI 利用では自動で有効にしません。
+
+作成後に `python demo.py inspect-catalog --env "$ENV" --spec "$SPEC"` で既存カタログを調べます。読取、書込、SQL Tool の判定は独立です。保持方針が未定なら共用 ALH の削除を停止します。[接続・費用・保持の手順](docs/lakehouse.md)を確認してください。
+
 ### AIDP AI Agent を選んだ場合
 
 ```mermaid
@@ -105,7 +130,7 @@ flowchart LR
   E --> G[質問例で回答を確認]
 ```
 
-**AI Agent を使う新規デモでは AIDP に Lakehouse も作成させます。** Terraform は別の ADB を作りません。AI を使わない練習2題は従来の構成です。
+Terraform は業務用や APEX 用の DB を追加しません。AI を使わない練習2題は従来の構成です。
 
 |選択|DB の扱い|
 |---|---|
@@ -310,7 +335,7 @@ APEX の画面検証が完了すると、次の4枚を画像付きの HTML フ�
 
 Codex に「`$aidp-demo` このデモの削除対象を見せてください」と依頼します。専用スタックと各 OCID、AIDP の実行履歴、バケットの件数、削除するデータと維持する資産を確認します。
 
-**専用の ADB と AIDP に保存したデータも削除されます。** 対象一覧を確認し、明示的に削除を許可した場合に限り実行します。
+**専用の ADB と AIDP に保存したデータも削除されます。** 共用 ALH では APEX・業務データ・AI 資産が一緒に失われる可能性があります。[保持方針](docs/lakehouse.md#復旧と削除)を先に確認してください。全削除を選んだ場合のみ環境 JSON に `"alh_retention": "delete"` を指定します。 対象一覧を確認し、明示的に削除を許可した場合に限り実行します。
 
 <details>
 <summary>削除対象の確認と承認コマンド</summary>

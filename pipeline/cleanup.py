@@ -96,11 +96,22 @@ def inventory(m):
     return ids, objects(m) if "bucket" in ids else {}, admin is not None
 
 
+def retention(m):
+    if m.state.get("mode") != "aidp_new" or not m.state.get("apply_started"):
+        return None
+    policy = m.cfg.get("alh_retention")
+    if policy != "delete":
+        raise ValueError("ALH 保持または方針未確定。切離し・退避・環境維持を確認するまで Destroy を禁止します")
+    return policy
+
+
 def preview(m):
+    policy = retention(m)
     ids, files, generated = inventory(m)
     state = m.state
-    assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp", "agent")}
+    assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp", "agent", "catalog_review", "business_schema", "app_binding")}
     plan = {"stack": m.stack, "ids": ids, "objects": files, "assets": assets, "profile": m.cfg["profile"]}
+    plan["alh_retention"] = policy
     plan["generated"] = generated
     plan["mode"] = state.get("mode", "standard")
     plan["wallet"] = state.get("wallet")
@@ -125,7 +136,7 @@ def preview(m):
         "専用ADB内の全データ": "スキーマ、テーブル、APEXアプリとユーザーを含む" if "adb" in ids else None,
         "方式": plan["mode"], "保持する既存 DB": plan["retained"],
         "連動削除": "AIDP 削除で専用 Lakehouse も終了する想定。単独の DB 削除はしません" if plan["mode"] == "aidp_new" else None,
-        "消失範囲": "専用 Workspace・Master Catalog・AI 資産、削除対象 DB 内の APEX アプリ・意思決定履歴。保持が必要なら承認前にバックアップ・切離しを別途検討",
+        "消失範囲": "専用 AIDP・Workspace・Master Catalog・外部カタログ・AI Agent と Deployment。削除対象 DB の専用スキーマ・業務データ・Gold・ベクトル・APEX Workspace とアプリ・意思決定/実行履歴。外部参照元は削除しません",
         "端末専用 Wallet の削除": bool(plan["wallet"]),
         "State の ADMIN 生成記録": generated,
         "削除する端末の資格情報": plan["local"],
@@ -204,6 +215,10 @@ def released(m, ids):
 def destroy(m, approval, stage):
     state = m.state
     plan = state.get("deletion", {})
+    if (retention(m) != plan.get("alh_retention")
+            or any(state.get(k) != plan.get("assets", {}).get(k)
+                   for k in ("catalog_review", "business_schema", "app_binding"))):
+        raise ValueError("保持方針または対象が変化しました。削除を停止します")
     require_approval(plan.get("approval"), approval)
     if plan["stack"] != m.stack or plan["profile"] != m.cfg["profile"]:
         raise ValueError("削除計画の Stack が一致しません")

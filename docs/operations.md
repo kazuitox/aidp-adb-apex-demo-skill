@@ -1,5 +1,7 @@
 # OCI 実行時の担当と操作
 
+AIDP の AI 機能は [1デモ・1スタック・1 ALH](lakehouse.md) を標準とします。作成後の `inspect-catalog` で同一 DB の経路を確認します。削除前に A 全削除、B 切離し保持、C 退避、D 維持から実現可能な方針を確認します。適用開始後の aidp_new は `alh_retention` が `delete` の場合のみ削除計画に進み、実行には別途承認が必要です。
+
 ## 作成計画と承認
 
 AI 採用時は [Lakehouse の方式・監視・復旧](lakehouse.md)を優先します。既定 Master Catalog Compute 最低230 AIDP Units/時と、Spark・AI Compute、Generative AI の推論、DB とバックアップを分けて提示します。既存 DB の場合は関連付け・読取だけです。

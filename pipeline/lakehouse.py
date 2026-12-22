@@ -11,8 +11,11 @@ EXPECTED = dict(workload="DW", compute_model="ECPU", compute=2, tb=1, cpu_auto=T
 
 
 def mode(cfg):
-    method = cfg.get("lakehouse_mode", "aidp_new" if cfg.get("agent") else "standard")
-    valid = ("aidp_new", "existing", "terraform_dw") if cfg.get("agent") else ("standard",)
+    enabled = cfg.get("aidp_ai", bool(cfg.get("agent")))
+    if type(enabled) is not bool or (cfg.get("agent") and not enabled):
+        raise ValueError("aidp_ai は真偽値で指定し、Agent 利用時は有効にしてください")
+    method = cfg.get("lakehouse_mode", "aidp_new" if enabled else "standard")
+    valid = ("aidp_new", "existing", "terraform_dw") if enabled else ("standard",)
     if method not in valid or (method == "existing") != bool(cfg.get("existing_adb_id")):
         raise ValueError("AI 採用と Lakehouse 方式・既存 DB OCID の指定が一致しません")
     return method
@@ -28,12 +31,23 @@ def terms(cfg):
         "existing": "明示選択。Terraform は専用バケットのみ。SDK で新規 AIDP に既存 DB を関連付け、DB を保持。業務書込なし",
     }
     return {"Lakehouse 方式": method, "作成手順": details[method],
+            "DB 台数": {"利用": 1, "新規": int(method != "existing"), "追加業務用": 0},
+            "用途": ("AI 接続と読取のみ" if method == "existing" else
+                   "1デモ・1スタック・1 ALH。AI・業務・Gold・APEX で共用。業務専用スキーマ AIDP_DEMO"),
             "既存 DB": cfg.get("existing_adb_id"),
             "サービス既定の予想（固定せず作成後照合）": EXPECTED if method == "aidp_new" else None,
             "確認事項": "26ai DW。BYOL は適用可能な保有ライセンスと契約条件の確認が必要。LICENSE_INCLUDED はライセンス込み。"
-                       "新規自動作成では 2 ECPU・1 TB、ストレージ自動拡張なし、Public Endpoint・接続元 ACL なし、mTLS 必須、CPU 自動拡張による追加課金を想定。"
+                       "自動作成 ALH も有料。ECPU、ストレージ、バックアップは1台分。新規自動作成では 2 ECPU・1 TB、ストレージ自動拡張なし、Public Endpoint・接続元 ACL なし、mTLS 必須、CPU 自動拡張による追加課金を想定。"
                        "AIDP 削除に伴う専用 DB・APEX・履歴の消失に注意。既存 DB は切離しを確認するまで削除停止。"
                        "Spark の mTLS 配布と外部カタログは別途検証。AI Compute・Generative AI 推論は別料金。"}
+
+
+def check_shared(state, outputs):
+    link = state.get("db_link") or {}
+    if (not link.get("proof") or not link.get("adb") or link["adb"] != outputs.get("adb")
+            or link.get("aidp") != outputs.get("aidp") or link["adb"] in state["db_before"]
+            or state["observed_db"]["id"] != link["adb"]):
+        raise ValueError("業務データ・APEX の接続先と AI 用 ALH の所有記録が一致しません")
 
 
 def inventory(m):

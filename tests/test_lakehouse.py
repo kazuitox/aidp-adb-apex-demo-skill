@@ -119,6 +119,7 @@ class Lakehouse(unittest.TestCase):
 
     def test_cascade_guard(self):
         m = self.m
+        m.cfg["alh_retention"] = "delete"
         m.state.update(apply_started=True, apply_job="ok")
         with patch("pipeline.cleanup.inspect_state", return_value=({"aidp": "a", "bucket": "b"}, "secret")), \
                 patch("pipeline.cleanup.live"), patch("pipeline.cleanup.objects", return_value={}):

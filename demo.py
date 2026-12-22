@@ -12,7 +12,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=["spec", "local", "notebook", "doctor", "plan", "apply", "inspect-ai", "verify-db", "run", "resume", "status", "destroy-plan", "destroy"],
+        choices=["spec", "local", "notebook", "doctor", "plan", "apply", "inspect-ai", "inspect-catalog", "verify-db", "run", "resume", "status", "destroy-plan", "destroy"],
     )
     parser.add_argument("--approve", help="利用者が承認した plan または destroy-plan の承認コード")
     parser.add_argument("--spec", default=str(ROOT / "specs/renewal.json"))

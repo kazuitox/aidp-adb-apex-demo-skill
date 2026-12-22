@@ -74,6 +74,13 @@ class Workbench:
             raise RuntimeError(f"{path} に同名の項目が複数あります")
         return found[0] if found else None
 
+    def catalog_review(self, adb):
+        from . import catalog
+
+        report = catalog.review(self, adb)
+        report["経路"] = catalog.validate_routes(self.cfg, adb, report)
+        return report
+
     def workspace_status(self, state, save):
         ws = self.select("/workspaces", "displayName", self.cfg["demo_id"])
         if not ws:

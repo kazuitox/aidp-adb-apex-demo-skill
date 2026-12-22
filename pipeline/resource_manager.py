@@ -56,7 +56,7 @@ def variables(cfg, owner):
     if mode(cfg) in ("standard", "terraform_dw"):
         values["allowed_clients"] = json.dumps(cfg["allowed_clients"])
     values["demo_instance"] = owner
-    values["enable_agent"] = "true" if cfg.get("agent") else "false"
+    values["enable_agent"] = "true" if mode(cfg) != "standard" else "false"
     return values
 
 

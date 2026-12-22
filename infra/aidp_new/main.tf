@@ -57,9 +57,16 @@ resource "oci_ai_data_platform_ai_data_platform" "demo" {
   compartment_id         = var.compartment_id
   display_name           = var.demo_id
   default_workspace_name = var.demo_id
-  is_enable_ai_feature   = var.enable_agent
-  vector_db_admin_cred   = random_password.admin.result
-  freeform_tags          = local.tags
+  # Agent 以外の RAG 等も同じ ALH を共用する。既存の入力名は維持する。
+  is_enable_ai_feature = var.enable_agent
+  lifecycle {
+    postcondition {
+      condition     = self.is_enable_ai_feature == true
+      error_message = "The shared Lakehouse requires AI features."
+    }
+  }
+  vector_db_admin_cred = random_password.admin.result
+  freeform_tags        = local.tags
 }
 output "aidp" { value = oci_ai_data_platform_ai_data_platform.demo.id }
 output "bucket" { value = oci_objectstorage_bucket.demo.name }
