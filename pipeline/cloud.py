@@ -6,8 +6,8 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
-from . import agent, passwords
-from .resource_manager import KINDS, TF_KEYS, Manager, bundle, config_hash, fingerprint, require_approval
+from . import agent, passwords, lakehouse, oracle, publish, wallet
+from .resource_manager import KINDS, TF_KEYS, kinds, Manager, bundle, config_hash, fingerprint, require_approval
 from .slides import write_slides
 from .spec import ROOT, adapter, digest, read, snapshot_id
 from .workbench import Workbench, compute_config
@@ -20,15 +20,18 @@ PLAN_FIELDS = {
     ),
     "oci_database_autonomous_database.demo": (
         "display_name", "db_workload", "db_version", "compute_model", "compute_count", "data_storage_size_in_gb",
-        "is_auto_scaling_enabled", "is_auto_scaling_for_storage_enabled", "license_model",
+        "data_storage_size_in_tbs", "is_auto_scaling_enabled", "is_auto_scaling_for_storage_enabled", "license_model",
     ),
     "oci_objectstorage_bucket.demo": ("name", "access_type"),
 }
 COST = (
-    "ADB の計算・ストレージ・バックアップ、AIDP インスタンスと Spark の稼働、"
+    "Default Master Catalog Compute 最低 230 AIDP Units/時間（対象契約を確認）。ADB の計算・ストレージ・バックアップ、AIDP インスタンスと Spark の稼働、"
     "Object Storage の保管・リクエスト・転送。契約単価と起動時間で変動します。"
 )
 GUIDE = {
+    "Wallet": "SINGLE Wallet 生成権限、端末の資格情報ストア、保存先権限を確認してください。秘密値を共有しないでください。",
+    "DB検証": "db_checks で ADMIN、TCPS/LOW、Python、SQLcl、APEX 権限と管理画面を個別に確認してください。",
+    "Spark経路": "外部カタログと直接 JDBC を分け、専用 Compute のドライバー・ワーカーの検証記録を確認してください。",
     "端末の資格情報": "構築に使用した OS ユーザーで資格情報ストアのロックを解除し、同じ端末で再開してください。",
     "AI Agent": "対象 Workspace の AI Compute、Volume、モデル権限、CANVAS の検証結果と Deployment の状態を確認してください。",
     "削除前確認": "Stack の OCID、所有タグ、Terraform state と削除計画を照合し、差分があれば destroy-plan を再実行してください。",
@@ -39,7 +42,7 @@ GUIDE = {
     "スタック削除": "Stack の状態・削除権限を確認し、同じ進捗から再開してください。",
     "設定": "環境 JSON に表示された不足項目を設定してください。パスワードを環境設定に記載しないでください。",
     "基盤計画": "Resource Manager のスタック・ジョブ権限、Terraform と OCI Provider の対応版、リージョンを確認してください。",
-    "基盤作成": "Resource Manager のジョブと実リソースを照合してください。失敗時は plan を再生成し差分を確認後に apply します。",
+    "基盤作成": "Resource Manager のジョブと実リソースを照合してください。最終失敗・tainted なら再 Apply、置換、untaint、State 編集をせず証跡と復旧計画を確認します。",
     "接続": "利用者 端末から ADB の TLS ポート、AIDP API への HTTPS 接続と Resource Manager の State 取得権限を確認してください。",
     "スキーマ": "ADB の ADMIN 権限、AIDP_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
     "計算環境": "Workbench で既定ワークスペースの利用権限、Compute の作成権限・Shape・サービス制限を確認してください。",
@@ -58,10 +61,25 @@ def persist(path, data):
     tmp.replace(path)
 
 
-def checked_plan(changes):
+def required_keys(cfg):
+    return [k for k in CONFIG_KEYS if k != "allowed_clients" or lakehouse.mode(cfg) in ("standard", "terraform_dw")]
+
+
+def checked_plan(changes, method="standard"):
+    expected = {k + ".demo" for k in kinds(method)}
+    if method != "existing":
+        expected.add("random_password.admin")
+    actual = [c["address"] for c in changes if c["mode"] == "managed"]
+    if sorted(actual) != sorted(expected):
+        raise ValueError("方式と Plan のリソース集合が一致しません")
     for change in changes:
         if change["mode"] == "data":
             continue
+        after = change["change"].get("after") or {}
+        if method == "aidp_new" and change["address"] == "oci_ai_data_platform_ai_data_platform.demo":
+            if (after.get("is_enable_ai_feature") is not True or after.get("vector_db_id") is not None
+                    or after.get("vector_db_admin_secret_id") is not None):
+                raise ValueError("AI 新規方式で DB OCID・Secret の指定は禁止です")
         if change["address"] not in ADDRESSES or change["change"]["actions"] not in (["no-op"], ["create"]):
             raise ValueError("対象外・置換・変更・削除を含む計画です。自動適用を停止しました")
 
@@ -76,8 +94,9 @@ def agent_summary(cfg):
     if not cfg.get("agent_plan"):
         return {"課金範囲": COST}
     return {
+        **lakehouse.terms(cfg),
         "AI Agent": cfg["agent_plan"],
-        "課金範囲": COST + " ADB は Lakehouse 26ai を兼用。AI Compute の稼働、モデル推論、ツール利用が追加対象です。",
+        "課金範囲": COST + "AI Compute の稼働、モデル推論、ツール利用が追加対象です。",
     }
 
 
@@ -95,34 +114,50 @@ def creation_summary(cfg, changes):
     return {
         "対象": {k: cfg[k] for k in ("platform", "region", "compartment_id", "profile", "demo_id")},
         "基盤リソース": resources,
-        "構築時の追加項目": {
+        "構築時の追加項目": {"既存 DB": "AI 接続と読取確認のみ"} if lakehouse.mode(cfg) == "existing" else {
             "AIDP Compute": compute_config(cfg),
             "AIDP 実行設定": ["ノートブック", "ジョブ"],
             "ADB / APEX": ["解析スキーマ", "ワークスペース", "デモアプリ"],
         },
-        "認証情報の注意": passwords.WARNING,
+        "認証情報の注意": passwords.warning(lakehouse.mode(cfg)),
         **agent_summary(cfg),
     }
 
 
 def provisioning(action, cfg, folder, state, save, approval=None):
-    require(cfg, (*CONFIG_KEYS, "shape", "spark_version", "aidp_endpoint"))
+    method = lakehouse.mode(cfg)
+    require(cfg, (*required_keys(cfg), "shape", "spark_version", "aidp_endpoint"))
+    if state.get("recovery_required"):
+        raise ValueError("最終失敗を記録済みです。自動再 Apply・置換を停止しました")
+    if state.get("stack_id") and not state.get("mode") and method != "standard":
+        raise ValueError("旧 AI スタックです。自動移行せず元の版で管理してください")
+    if state.get("mode") and (state["mode"] != method or state.get("existing_adb_id") != cfg.get("existing_adb_id")):
+        raise ValueError("作成方式または既存 DB は変更できません")
+    warning = passwords.warning(method)
+    terms = lakehouse.terms(cfg)
     if (folder / "terraform" / "terraform.tfstate").exists() or (
         not state.get("instance") and (state.get("approved_compute") or state.get("plan"))
     ):
         raise ValueError("旧ローカル Terraform 環境です。新規スタックには別の demo_id を指定してください")
+    endpoint = urlsplit(cfg["aidp_endpoint"])
+    if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.query
+            or endpoint.fragment or endpoint.path.strip("/")):
+        raise ValueError("AIDP の署名先は HTTPS のサービスエンドポイントに限定します")
     if action == "plan":
+        if state.get("apply_started"):
+            raise ValueError("Apply 開始済み。再計画・置換を停止しました")
         state.setdefault("instance", uuid.uuid4().hex)
+        state.update(mode=method, existing_adb_id=cfg.get("existing_adb_id"))
         if not state.get("stack_id"):
-            code = fingerprint([cfg, state["instance"], config_hash(bundle()), passwords.WARNING])[:16]
+            code = fingerprint([cfg, state["instance"], config_hash(bundle(method)), warning, terms])[:16]
             if not approval:
                 state["stack_approval"] = code
                 save()
                 return {
                     "対象": {k: cfg[k] for k in ("region", "compartment_id", "profile", "demo_id")},
                     "操作": "専用 Resource Manager スタックを1件作成し、Plan を実行",
-                    "作成候補": list(KINDS),
-                    "認証情報の注意": passwords.WARNING,
+                    "作成候補": list(kinds(method)),
+                    "認証情報の注意": passwords.warning(lakehouse.mode(cfg)),
                     **agent_summary(cfg),
                     "承認コード": code,
                     "次の操作": "スタック作成の許可後に plan --approve を実行。基盤作成は別途承認",
@@ -133,7 +168,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
         save()
     if not state.get("instance"):
         raise ValueError("専用スタックの plan が必要です")
-    stamp = fingerprint([cfg, passwords.WARNING])
+    stamp = fingerprint([cfg, warning, terms, config_hash(bundle(method))])
     if action == "apply":
         plan = state.get("plan", {})
         if plan.get("target") != stamp or plan.get("compute") != compute_config(cfg):
@@ -144,9 +179,7 @@ def provisioning(action, cfg, folder, state, save, approval=None):
         job_id, changes = manager.plan()
         state.pop("orm_job")
         save()
-        checked_plan(changes)
-        if {c["address"] for c in changes if c["mode"] == "managed"} != ADDRESSES:
-            raise ValueError("計画にデモ用の3リソースと ADMIN の生成定義が揃っていません")
+        checked_plan(changes, method)
         summary = creation_summary(cfg, changes)
         code = fingerprint([manager.stack, job_id, stamp, summary])[:16]
         state["plan"] = {"target": stamp, "compute": compute_config(cfg), "approval": code, "id": job_id}
@@ -154,20 +187,28 @@ def provisioning(action, cfg, folder, state, save, approval=None):
         return dict(summary, Stack=manager.stack, Plan=job_id, 承認コード=code)
     if action == "apply":
         manager.check()
-        state["apply_started"] = True
-        save()
-        state["apply_job"] = manager.job("APPLY", plan["id"])
+        if method != "standard":
+            state["monitor_endpoint"] = cfg["aidp_endpoint"]
+            lakehouse.begin(manager)
+        if not state.get("apply_job"):
+            state["apply_started"] = True
+            save()
+            state["apply_job"] = manager.job("APPLY", plan["id"])
+            state.pop("orm_job", None)
+            save()
         state["approved_endpoint"] = cfg["aidp_endpoint"]
         state["approved_compute"] = plan["compute"]
         state["approved_agent"] = cfg.get("agent_plan")
         save()
-    if not state.get("apply_job"):
-        raise ValueError("承認済みの Apply が必要です")
+    if not state.get("apply_job") or (action == "outputs" and not state.get("resource_ids")):
+        raise ValueError("承認済みの Apply とリソース照合が必要です")
     outputs = manager.outputs(include_admin=action == "outputs")
     if action == "apply":
         state["resource_ids"] = manager.resource_ids
-        state.pop("orm_job")
+        if method != "standard":
+            outputs.update(実測=state["observed_db"], 監視=state["ai_status"])
         state.pop("plan")
+        save()
     return outputs
 
 
@@ -197,7 +238,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     require(
         cfg,
         (
-            *CONFIG_KEYS,
+            *required_keys(cfg),
             "aidp_endpoint",
             "shape",
             "spark_version",
@@ -209,6 +250,10 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     if (url.scheme != "https" or not url.hostname or url.username
             or url.query or url.fragment or url.path.strip("/")):
         raise ValueError("HTTPS エンドポイントが必要です: aidp_endpoint")
+    if state.get("mode") in ("aidp_new", "terraform_dw") and state["action"] == "run":
+        signature = fingerprint([{k: v for k, v in cfg.items() if k != "agent_plan"}, spec, scenario, state["resource_ids"], state["observed_db"]])
+        if signature != state.get("run_signature"):
+            raise ValueError("AI 追加実行の承認対象が一致しません")
     if state.get("approved_endpoint") != cfg["aidp_endpoint"]:
         raise ValueError("承認時と AIDP 接続先が異なります")
     if state.get("approved_agent") != cfg.get("agent_plan"):
@@ -221,22 +266,38 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     cfg = dict(cfg, **infra, template=spec["template"])
     db, signer = clients(cfg)
     adb = db.get_autonomous_database(infra["adb"]).data
-    if (
-        adb.compartment_id != cfg["compartment_id"]
-        or (adb.freeform_tags or {}).get("DemoOwner") != cfg["demo_id"]
+    method = state.get("mode", "standard")
+    if adb.id != infra["adb"] or adb.compartment_id != cfg["compartment_id"]:
+        raise ValueError("ADB の OCID またはコンパートメントが一致しません")
+    if method in ("standard", "terraform_dw") and (
+        (adb.freeform_tags or {}).get("DemoOwner") != cfg["demo_id"]
         or (adb.freeform_tags or {}).get("DemoInstance") != state["instance"]
     ):
-        raise ValueError("ADB の所有タグまたはコンパートメントが一致しません")
-    tls = [
-        p.value
-        for p in adb.connection_strings.profiles
-        if p.tls_authentication == "SERVER" and p.consumer_group == "LOW"
-    ]
-    if not tls:
-        raise RuntimeError("ADB に TLS（SERVER / LOW）の接続記述子がありません")
-    cfg["dsn"] = tls[0]
-
+        raise ValueError("ADB の所有タグが一致しません")
+    cfg.pop("_client_connect", None)
+    if getattr(adb, "is_mtls_connection_required", False):
+        done()
+        stage("Wallet")
+        cfg["_client_connect"] = wallet.prepare(db, adb, state, save)
+        cfg["dsn"] = cfg["_client_connect"]["dsn"]
+    else:
+        tls = [p.value for p in adb.connection_strings.profiles
+               if p.tls_authentication == "SERVER" and p.consumer_group == "LOW"]
+        if not tls:
+            raise RuntimeError("ADB に TLS（SERVER / LOW）の接続記述子がありません")
+        cfg["dsn"] = tls[0]
     done()
+    if method != "standard" or "_client_connect" in cfg or state["action"] == "verify-db":
+        stage("DB検証")
+        cfg.setdefault("verify_admin_ui", state.get("action") == "verify-db")
+        checks = oracle.diagnostics(cfg, admin, state, save)
+        done()
+        if method == "existing" or state.get("action") == "verify-db":
+            return {"検証": checks, "業務書込": False, "実測": state.get("observed_db")}
+    if "_client_connect" in cfg:
+        stage("Spark経路")
+        cfg["dsn"] = publish.spark_target(cfg, adb)
+        done()
     stage("端末の資格情報")
     loader, viewer = passwords.prepare(state, save)
     done()
@@ -304,7 +365,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     sizing = compute["driverConfig"]["driverShapeConfig"]
     environment = {
         "region": cfg["region"], "demo_id": cfg["demo_id"],
-        "compute_count": adb.compute_count, "storage_gb": adb.data_storage_size_in_gbs,
+        "compute_count": adb.compute_count, "storage_gb": adb.data_storage_size_in_gbs or adb.data_storage_size_in_tbs * 1024,
         "compute": (f'Spark {compute["clusterRuntimeConfig"]["sparkVersion"]} ｜ Driver・Worker 各1台'
                     f'（各 {sizing["ocpus"]} OCPU・{sizing["memoryInGBs"]} GB）'),
     }
@@ -349,6 +410,22 @@ def execute(args, spec):
                 state["completed"].append(state["stage"])
             save()
 
+        if args.action == "inspect-ai":
+            if (state.get("mode") not in ("aidp_new", "existing", "terraform_dw")
+                    or state.get("target") != [cfg[k] for k in ("region", "compartment_id", "namespace", "demo_id")]
+                    or state.get("approved_endpoint", state.get("monitor_endpoint")) != cfg["aidp_endpoint"]):
+                raise ValueError("監視先が承認済み AI 構成と一致しません")
+            if cfg["platform"] == "alloy":
+                from .environment import alloy_ready
+                alloy_ready(cfg, "AI Agent")
+            try:
+                manager = Manager(cfg, state, save)
+                manager.check()
+                result = lakehouse.observe(manager)
+                tainted = any(i.get("status") == "tainted" for r in manager.tf_state()["resources"] for i in r["instances"])
+            except Exception as exc:
+                raise SystemExit("AI 読取診断を停止しました。所有情報・参照権限・作業要求を確認してください " + type(exc).__name__) from None
+            return {"監視": result, "tainted": tainted, "実測": state.get("observed_db")}
         if args.action == "status":
             return state
         if state.get("deleted"):
@@ -357,16 +434,43 @@ def execute(args, spec):
         if action in ("destroy", "destroy-plan") and state.get("agent", {}).get("pending"):
             raise ValueError("AI 作成結果が未確定です。元の run を resume して照合してください")
         scenario = args.scenario
+        if action == "run" and state.get("mode") in ("aidp_new", "terraform_dw") and state.get("resource_ids"):
+            if state.get("pending_run") or state.get("cleanup_started") or state.get("orm_job"):
+                raise ValueError("実行中の処理を resume してください")
+            signature = fingerprint([cfg, spec, scenario, state["resource_ids"], state.get("observed_db")])
+            if not args.approve:
+                code = fingerprint([signature, uuid.uuid4().hex])[:16]
+                state["run_approval"] = {"signature": signature, "code": code}
+                save()
+                return {"承認コード": code, "実測": state.get("observed_db"), "対象": state["resource_ids"],
+                        "承認済み AI 構成": state.get("approved_agent"), "Spark": state.get("approved_compute"),
+                        "追加実行": "SINGLE Wallet・DB 認証、スキーマと APEX、Spark・AI Compute、Agent 配備、推論費用",
+                        "シナリオ": scenario, "Spark 経路": cfg.get("spark_mtls", {}).get("mode", "未指定")}
+            check = state.get("run_approval", {})
+            require_approval(check.get("code"), args.approve)
+            if signature != check["signature"]:
+                raise ValueError("実行内容が変化しました。再承認してください")
+            state.pop("run_approval")
+            state["run_signature"] = signature
         if action == "resume":
             action = state.get("action")
             if not action:
                 raise ValueError("再開対象はありません")
             scenario = state["scenario"]
+            if action == "run" and state.get("mode") in ("aidp_new", "terraform_dw"):
+                signature = fingerprint([cfg, spec, scenario, state.get("resource_ids"), state.get("observed_db")])
+                if not state.get("resource_ids") or state.get("run_signature") != signature:
+                    raise ValueError("追加実行の承認が必要です。run で対象を再提示してください")
             if state.get("spec_hash") != digest(json.dumps(spec, sort_keys=True).encode()):
                 raise ValueError("保存した仕様と異なります。再開時は元の --spec を指定してください")
         else:
             if state.get("deletion", {}).get("destroy_job") and action != "destroy":
                 raise ValueError("削除結果の確認を resume してください")
+            if (state.get("apply_job") and state.get("plan") and not state.get("db_link")
+                    and not state.get("sdk_aidp") and state.get("mode") in ("aidp_new", "existing")):
+                raise ValueError("Apply 後の所有照合を resume してください")
+            if state.get("apply_job") and state.get("plan") and action not in ("destroy-plan", "destroy"):
+                raise ValueError("Apply 後の監視は resume で再開してください")
             if state.get("orm_job"):
                 raise ValueError("進行中の Resource Manager ジョブを resume してください")
             if state.get("cleanup_started") and action not in ("destroy-plan", "destroy"):
@@ -403,7 +507,7 @@ def execute(args, spec):
             if action in ("destroy-plan", "destroy"):
                 require(cfg, ("demo_id", "namespace", "profile", "aidp_endpoint"))
             else:
-                require(cfg, CONFIG_KEYS)
+                require(cfg, required_keys(cfg))
                 cfg["agent_plan"] = agent.settings(cfg, spec)
                 if cfg["agent_plan"] and cfg["platform"] == "alloy":
                     from .environment import alloy_ready
@@ -457,8 +561,8 @@ def execute(args, spec):
                 if isinstance(exc, (ValueError, RuntimeError, FileNotFoundError))
                 else type(exc).__name__
             )
-            if step == "端末の資格情報":
-                safe_error = "OS 資格情報ストアへのアクセスまたは照合に失敗しました"
+            if step in ("端末の資格情報", "Wallet", "DB検証"):
+                safe_error = step + " の処理に失敗しました。秘密値を含む詳細は保存しません"
             if hasattr(exc, "status"):
                 safe_error = f"HTTP {exc.status} {getattr(exc, 'code', '')}"
             if hasattr(exc, "args") and exc.args and hasattr(exc.args[0], "full_code"):
@@ -488,6 +592,9 @@ def execute(args, spec):
                     "Codex が対象環境の公式資料と doctor の読み取り結果を照合し、該当工程の方式・根拠・日付を確認します。"
                 )
             save()
+            if (step == "Spark経路" or isinstance(exc, TimeoutError)
+                    or (step == "基盤作成" and not state.get("recovery_required") and "resume" in safe_error)):
+                raise SystemExit("検証・監視を保留しています。再作成しません。\n" + json.dumps(state["pause"], ensure_ascii=False, indent=2))
             title = (
                 "環境アダプターの確認待ち"
                 if isinstance(exc, Unconfirmed)

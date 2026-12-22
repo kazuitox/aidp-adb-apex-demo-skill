@@ -64,7 +64,8 @@ resource "oci_database_autonomous_database" "demo" {
   db_version                          = var.enable_agent ? "23ai" : null
   compute_model                       = "ECPU"
   compute_count                       = 2
-  data_storage_size_in_gb             = 20
+  data_storage_size_in_gb             = var.enable_agent ? null : 20
+  data_storage_size_in_tbs            = var.enable_agent ? 1 : null
   is_auto_scaling_enabled             = false
   is_auto_scaling_for_storage_enabled = false
   license_model                       = "LICENSE_INCLUDED"

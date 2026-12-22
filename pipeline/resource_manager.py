@@ -22,11 +22,24 @@ def fingerprint(value):
     return digest(json.dumps(value, sort_keys=True).encode())
 
 
-def bundle():
+def kinds(method):
+    if method == "existing":
+        return {"oci_objectstorage_bucket": "bucket"}
+    if method == "aidp_new":
+        return {k: v for k, v in KINDS.items() if v != "adb"}
+    if method not in ("standard", "terraform_dw"):
+        raise ValueError("未対応の作成方式です")
+    return KINDS
+
+
+def bundle(method="standard"):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in FILES:
-            archive.writestr(name, (ROOT / "infra" / name).read_bytes())
+            folder = ROOT / "infra"
+            if name == "main.tf" and method in ("aidp_new", "existing"):
+                folder /= method
+            archive.writestr(name, (folder / name).read_bytes())
     return buf.getvalue()
 
 
@@ -38,8 +51,10 @@ def config_hash(blob):
 
 
 def variables(cfg, owner):
-    values = {key: cfg[key] for key in TF_KEYS}
-    values["allowed_clients"] = json.dumps(values["allowed_clients"])
+    from .lakehouse import mode
+    values = {key: cfg[key] for key in TF_KEYS if key != "allowed_clients"}
+    if mode(cfg) in ("standard", "terraform_dw"):
+        values["allowed_clients"] = json.dumps(cfg["allowed_clients"])
     values["demo_instance"] = owner
     values["enable_agent"] = "true" if cfg.get("agent") else "false"
     return values
@@ -73,10 +88,16 @@ def wait_until(check, message, attempts=180):
 def inspect_state(manager, tf):
     admin = None
     result = {}
+    method = manager.state.get("mode", "standard")
     for resource in tf["resources"]:
         if resource["mode"] == "data":
             continue
+        if any(i.get("status") == "tainted" or "deposed" in i or "index_key" in i
+               for i in resource["instances"]):
+            raise ValueError("tainted または想定外の State。再 Apply・置換・State 編集を禁止します")
         if resource["type"] == "random_password":
+            if method == "existing":
+                raise ValueError("既存 DB の ADMIN は Terraform 管理対象外です")
             if (admin is not None or resource.get("module") or resource["name"] != "admin"
                     or len(resource["instances"]) != 1):
                 raise ValueError("想定外のパスワードリソースです")
@@ -87,7 +108,7 @@ def inspect_state(manager, tf):
                 raise ValueError("ADMIN の作成記録を照合できません")
             admin = attrs["result"]
             continue
-        kind = KINDS.get(resource["type"])
+        kind = kinds(method).get(resource["type"])
         if (not kind or kind in result or resource.get("module") or resource["name"] != "demo"
                 or len(resource["instances"]) != 1):
             raise ValueError("専用スタックの範囲外のリソースがあります")
@@ -139,7 +160,7 @@ class Manager:
             raise ValueError("同名スタックがあります。元の進捗で再開するか、新しい demo_id を指定してください")
         self.state["creating"] = True
         self.save()
-        blob = bundle()
+        blob = bundle(self.state["mode"])
         source = self.models.CreateZipUploadConfigSourceDetails(
             zip_file_base64_encoded=base64.b64encode(blob).decode()
         )
@@ -150,6 +171,9 @@ class Manager:
         if existing:
             self.stack = existing[0].id
         else:
+            if time.time() - self.state.setdefault("stack_sent_at", time.time()) >= 23 * 3600:
+                raise ValueError("Stack 応答未確認。再送せず作成結果を照合してください")
+            self.save()
             self.stack = self.rm.create_stack(details, opc_retry_token=self.state["instance"]).data.id
         self.state.update(stack_id=self.stack, config_hash=config_hash(blob),
                           variables_hash=fingerprint(details.variables))
@@ -194,6 +218,10 @@ class Manager:
             else:
                 raise ValueError(operation)
             request = self.models.CreateJobDetails(stack_id=self.stack, operation=operation, job_operation_details=details)
+            if "sent_at" in pending and time.time() - pending["sent_at"] >= 23 * 3600:
+                raise ValueError("ジョブ応答未確認で再送期限を超えました。再作成せずジョブ履歴を照合してください")
+            pending.setdefault("sent_at", time.time())
+            self.save()
             pending["id"] = self.rm.create_job(request, opc_retry_token=pending["token"]).data.id
             self.save()
 
@@ -201,7 +229,17 @@ class Manager:
             job = self.rm.get_job(pending["id"]).data
             if job.stack_id != self.stack or job.operation != operation:
                 raise ValueError("ジョブの所属または種別が一致しません")
+            if (operation == "APPLY" and self.state["mode"] in ("aidp_new", "terraform_dw")
+                    and job.lifecycle_state != "SUCCEEDED"):
+                from .lakehouse import observe
+                try:
+                    observe(self)
+                except Exception as exc:
+                    self.state["observation_error"] = type(exc).__name__
+                    self.save()
             if job.lifecycle_state in ("FAILED", "CANCELED"):
+                if operation == "APPLY":
+                    self.state["recovery_required"] = True
                 self.state["failed_job"] = self.state.pop("orm_job")
                 self.save()
                 raise RuntimeError(f"{operation} {job.id} が {job.lifecycle_state}。ORM のログを確認してください")
@@ -218,7 +256,7 @@ class Manager:
     def plan(self):
         self.create()
         self.check()
-        if (self.state["config_hash"] != config_hash(bundle())
+        if (self.state["config_hash"] != config_hash(bundle(self.state["mode"]))
                 or self.state["variables_hash"] != fingerprint(variables(self.cfg, self.state["instance"]))):
             raise ValueError("専用スタックと構成が異なります。新しい demo_id を指定してください")
         job_id = self.job("PLAN")
@@ -229,12 +267,27 @@ class Manager:
         self.check()
         data = self.tf_state()
         self.resource_ids, admin = inspect_state(self, data)
-        if not admin:
+        method = self.state.get("mode", "standard")
+        if method != "existing" and not admin:
             raise ValueError("ADMIN の生成記録がありません。旧方式の環境は元の版で管理してください")
-        outputs = {k: data["outputs"][k]["value"] for k in ("aidp", "adb", "bucket", "apex_url")}
-        if (len(self.resource_ids) != len(KINDS)
+        keys = set(kinds(method).values())
+        if "adb" in keys:
+            keys.add("apex_url")
+        if set(data["outputs"]) != keys:
+            raise ValueError("方式と Terraform 出力の種類が一致しません")
+        outputs = {k: data["outputs"][k]["value"] for k in keys}
+        if (set(self.resource_ids) != set(kinds(method).values())
                 or self.state.get("resource_ids", self.resource_ids) != self.resource_ids
-                or any(outputs[k] != self.resource_ids[k] for k in ("aidp", "adb"))
+                or any(outputs[k] != self.resource_ids[k] for k in ("aidp", "adb") if k in keys)
                 or outputs["bucket"] != self.name + "-demo"):
             raise ValueError("スタックの出力と作成対象が一致しません")
+        if method != "standard":
+            from . import lakehouse
+            if method == "existing":
+                admin = lakehouse.existing_admin(self)
+                if include_admin and not self.state.get("sdk_aidp"):
+                    raise ValueError("既存 DB への接続設定が完了していません")
+                outputs["aidp"] = lakehouse.attach_existing(self, admin)
+                outputs["adb"] = self.state["existing_adb_id"]
+            outputs.update(lakehouse.monitor(self, outputs["aidp"], outputs.get("adb")))
         return (outputs, admin) if include_admin else outputs

@@ -1,5 +1,11 @@
 # 練習用デモの検証記録
 
+## 2026-12-22 AI 機能と Lakehouse
+
+- [既存実機記録と構成の違い](lakehouse.md)を確認。Python SDK の新規方式で READY、端末の SINGLE Wallet と APEX 管理画面は別試験の実績です。
+- 今回は ORM 向け3構成の Terraform validate、SDK 模擬試験、ローカル Spark、試験用 ZIP と OS 資格情報のモックで確認。作業要求の再試行・最終失敗、監視の再開、所有不明、既存 DB の書込防止、連動削除停止を含みます。
+- OCI の作成・変更・削除や実際の Wallet の取得・読取は実施していません。Terraform 新規方式の送信・実測、Audit の帰属証跡、端末の自動接続、AIDP Spark の mTLS と公開、AI Agent、削除連動は別途承認後の試験対象です。
+
 ## 合成データの規模選択と月次変動
 
 [月次例](../examples/monthly-facts.json)で A・B・C の合計が700行・13,000行・125,000行になることを確認しました。CLI で B 案の選択を模擬し、確認コードがない場合や選択後に条件を変更した場合の拒否も検証しました。

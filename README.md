@@ -36,7 +36,7 @@ $aidp-demo 標準の練習を始めてください。契約更新の要件例を
 | Resource Manager | 1デモにつき専用スタック1件。Terraform で以下の基盤を管理 |
 | AIDP | 既定ワークスペース、Spark ドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）、Notebook、ジョブ |
 | Object Storage | 非公開バケット1個。原本と Bronze・Silver・Gold を保存 |
-| ADB・APEX | 2 ECPU、20 GB、自動拡張なし。解析スキーマ、実テーブル、APEX ワークスペースとアプリ |
+| ADB・APEX | 通常は 2 ECPU・20 GB・自動拡張なし。AI Agent の新規 Lakehouse は 2 ECPU・1 TB・CPU 自動拡張ありを想定。解析スキーマ、実テーブル、APEX ワークスペースとアプリ |
 
 実際の仕様と課金範囲は対象リージョンの提供条件と作成計画で確認します。[データ加工の詳細](#oracle-公式サンプルを-aidp-から直接取り込む)
 
@@ -105,7 +105,17 @@ flowchart LR
   E --> G[質問例で回答を確認]
 ```
 
-通常の `plan`・`apply`・`run` で構築します。デモ用 ADB を Autonomous AI Lakehouse 26ai として新規作成し、Spark とは別に AI Compute を追加します。モデル推論や Compute 稼働の費用が発生します。削除承認後は Deployment、Agent、AI Compute の順に整理してから基盤を削除します。
+**AI Agent を使う新規デモでは AIDP に Lakehouse も作成させます。** Terraform は別の ADB を作りません。AI を使わない練習2題は従来の構成です。
+
+|選択|DB の扱い|
+|---|---|
+|新規 AI（推奨）|AIDP が 26ai DW を作成。所有関係と6項目を照合してから接続を検証|
+|既存 Lakehouse を明示指定|SDK で新規 AIDP と関連付け、読み取りまで。既存 DB への公開やアプリ配備は含まない|
+|事前作成 DW を明示指定|Terraform が先に DW 1 TB を作る。AI 有効化失敗の実績あり|
+
+自動作成の過去の実測は BYOL、公開エンドポイント、接続元 ACL なし、mTLS 必須でした。ライセンス適用資格、CPU 自動拡張、既定 Master Catalog Compute 最低230 AIDP Units/時、Spark・AI Compute・Generative AI 推論の費用を作成前に確認します。自動作成 DB は AIDP 削除に連動して終了する可能性があります。
+
+[方式・承認・復旧手順](docs/lakehouse.md)に沿って `inspect-ai`、`verify-db` を使います。新規 AI の `run` は追加実行の承認後に進みます。SDK の実機成功と Terraform のローカル検証を区別します。AIDP Spark の mTLS は未検証で、端末の Wallet は転送しません。
 
 [設定例・必要な権限・検証範囲](docs/agent.md)を参照してください。Agent API は模擬試験の段階です。APEX からの呼び出しや回答品質の確認は案件ごとに行います。
 
@@ -168,9 +178,9 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 | --- | --- |
 | OCI 管理者 | リージョン、コンパートメント OCID、Object Storage の namespace、サービス上限。[AIDP サービス用ポリシー](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/iam-policies-oracle-ai-data-platform.html)を利用者の権限とは別に設定 |
 | AIDP 管理者 | 実行者に Workbench のワークスペース、計算環境、Notebook、ジョブの操作と Credential Store の利用を許可。AIDP の実行主体に専用バケットの一覧・読書き・必要な削除を許可 |
-| ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、練習時は AIDP から GitHub へ HTTPS、PC と AIDP から ADB へ TLS。両方の出口 CIDR を確認して接続元を限定 |
+| ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、練習時は AIDP から GitHub へ HTTPS、PC と AIDP から ADB へ TLS。通常構成では両方の出口 CIDR を確認して接続元を限定。自動作成は公開範囲を別途確認 |
 
-[管理者向けの事前準備と接続経路](docs/operations.md#作成前に揃えるもの)も確認してください。上記の IAM・ネットワーク設定は専用スタックの作成対象に含まれません。
+[管理者向けの事前準備と接続経路](docs/operations.md#作成前に揃えるもの)も確認してください。AI では作業要求・Audit の読取、SINGLE Wallet 生成権限、AIDP サービス主体の DB 連携権限も確認します。上記の IAM・ネットワーク設定は専用スタックの作成対象に含まれません。
 
 ## OCI に構築する
 
@@ -180,7 +190,7 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 
 | 工程 | Codex がどこに、何を依頼するか |
 | --- | --- |
-| ② OCI 基盤 | OCI の Terraform 実行サービス「Resource Manager」に構成ファイルを登録します。利用者が作成計画を承認すると、Resource Manager が AIDP と既定ワークスペース、ADB、Object Storage のバケットを作成します。 |
+| ② OCI 基盤 | OCI の Terraform 実行サービス「Resource Manager」に構成ファイルを登録します。利用者が作成計画を承認すると、通常は Resource Manager が AIDP、既定 Workspace、ADB、バケットを作成します。図の AI 新規例では DB 作成を AIDP に委ねます。 |
 | ③ Notebook とジョブ | Codex がデモ仕様から Notebook を生成し、AIDP の REST API を呼び出して Spark の計算環境を作成し、Notebook を登録します。続いてジョブを登録・起動すると、AIDP がデータを加工し、結果を ADB に直接書き込みます。 |
 | ④ AI Agent | Agent を採用した場合は、Codex が AIDP の REST API で専用の計算環境と Agent を作成します。処理フローの検証に成功すると、Agent を配備して呼び出し先 URL を取得します。 |
 | ⑤ APEX 画面 | Codex が PC 上の Oracle のコマンドラインツール「SQLcl」でアプリを検証し、③で準備した APEX ワークスペースに取り込みます。ブラウザーでログインして件数と明細を確認します。 |
@@ -211,9 +221,9 @@ $aidp-demo 契約更新リスク管理を OCI に構築したいです。
 | 1. スタック作成 | リージョン、コンパートメント、デモ名、State を取得できる人 | 専用スタックを作成し、Terraform Plan を取得 |
 | 2. 基盤構築 | リソース名、最小構成の仕様、課金範囲、計算環境、APEX、パスワードの保存先 | 承認した計画で基盤を作成し、デモを実行 |
 
-> **承認前の確認**　OCI Vault は使用しません。Terraform がデモごとに ADB の ADMIN パスワードを生成し、Resource Manager の Terraform State に保存します。スタックや過去のジョブの State を取得できる人はパスワードを読み取れます。接続条件を満たせば DB 管理者として操作できます。両段階の「認証情報の注意」を確認し、State を共有しないでください。
+> **承認前の確認**　OCI Vault は使用しません。新規 DB では Terraform がデモごとに ADB の ADMIN パスワードを生成し、Resource Manager の Terraform State に保存します。スタックや過去のジョブの State を取得できる人はパスワードを読み取れます。接続条件を満たせば DB 管理者として操作できます。両段階の「認証情報の注意」を確認し、State を共有しないでください。
 
-初回の `run` で解析スキーマ `AIDP_DEMO` と APEX 閲覧者 `DEMO_VIEWER` のパスワードを別々に生成し、PC の OS 資格情報ストアに保存します。値はチャットや環境ファイルに記載しません。[資格情報の確認方法](docs/operations.md#資格情報の確認と再開)
+新規 DB の初回の `run` で解析スキーマ `AIDP_DEMO` と APEX 閲覧者 `DEMO_VIEWER` のパスワードを別々に生成し、PC の OS 資格情報ストアに保存します。値はチャットや環境ファイルに記載しません。[資格情報の確認方法](docs/operations.md#資格情報の確認と再開)
 
 原則として AIDP、ADB、非公開バケットを新規作成します。再実行時は同じデモ環境を使います。既存資産の利用を指定された場合は対象を確認します。CLI は既存スタックを自動で取り込みません。
 

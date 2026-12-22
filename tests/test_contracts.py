@@ -124,6 +124,19 @@ class Contracts(unittest.TestCase):
                 call.setInt.assert_any_call(4, 0)
                 conn.close.assert_called_once()
 
+    def test_lakehouse_storage_units(self):
+        from pipeline.cloud import creation_summary
+
+        terraform = (ROOT / "infra/main.tf").read_text()
+        self.assertRegex(terraform, r"data_storage_size_in_gb\s*= var.enable_agent \? null : 20")
+        self.assertRegex(terraform, r"data_storage_size_in_tbs\s*= var.enable_agent \? 1 : null")
+        address = "oci_database_autonomous_database.demo"
+        after = {"db_workload": "DW", "data_storage_size_in_tbs": 1}
+        change = {"mode": "managed", "address": address, "change": {"actions": ["create"], "after": after}}
+        cfg = json.loads((ROOT / "env/oci.json").read_text())
+        summary = creation_summary(cfg, [change])
+        self.assertEqual(summary["基盤リソース"][address]["仕様"], after)
+
     def test_plan_shows_specs_and_rejects_changed_compute(self):
         from pipeline.cloud import provisioning
 

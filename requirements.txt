@@ -1,5 +1,5 @@
 pyspark==3.5.8
-oci>=2.160,<3
+oci>=2.195,<3
 oracledb>=3,<5
 playwright>=1.50,<2
 requests>=2.32,<3

@@ -2,9 +2,11 @@
 
 ## 作成計画と承認
 
+AI 採用時は [Lakehouse の方式・監視・復旧](lakehouse.md)を優先します。既定 Master Catalog Compute 最低230 AIDP Units/時と、Spark・AI Compute、Generative AI の推論、DB とバックアップを分けて提示します。既存 DB の場合は関連付け・読取だけです。
+
 利用者と OCI リージョン、コンパートメント名と OCID、使用プロファイルを確認します。新規デモには固有の `demo_id` を使い、Resource Manager の専用スタックと端末の進捗を分けます。AIDP、ADB、非公開バケット、AIDP Compute、APEX アプリを新規作成します。既存リソースは利用者が明示的に指定した場合に再利用を検討し、対象の識別子と利用権限を確認します。ネットワーク、コンパートメントなど、管理者が用意する前提環境は作成計画と分けて示します。
 
-デモのデータ量と対象リージョンの提供条件に合わせ、デモが動作する最小構成を選びます。現行の候補は ADB 2 ECPU・20 GB（自動拡張なし）、AIDP Spark のドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）です。ADB の構成は有償 ECPU の公開下限、AIDP の構成は Oracle の公式例に基づきます。対象リージョンで利用できる Shape とサービス制限を確認します。[ADB の構成](https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/autonomous-provision.html) · [AIDP Compute の構成例](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aiwap/quick-start.html)
+デモのデータ量と対象リージョンの提供条件に合わせ、デモが動作する最小構成を選びます。現行の候補は ADB 2 ECPU・通常20 GB（自動拡張なし）／AI Agent 利用時は Lakehouse 1 TB（AIDP 主導では CPU 自動拡張あり・BYOL・公開・ACL なし・mTLS 必須を想定）、AIDP Spark のドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）です。ADB の構成は有償 ECPU の公開下限、AIDP の構成は Oracle の公式例に基づきます。対象リージョンで利用できる Shape とサービス制限を確認します。[ADB の構成](https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/autonomous-provision.html) · [AIDP Compute の構成例](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aiwap/quick-start.html)
 
 初回の `plan` で専用スタックの作成先を提示し、許可を得て `plan --approve STACK_CODE` を実行します。Resource Manager の Plan の結果を見せ、作成先、リソース名と仕様、課金範囲について明示的な承認を得てから `apply` と初回 `run` を実行します。対象や構成を変更する場合は再提示します。同じデモの再開や再実行には、そのデモの保存済みリソースを使います。
 
@@ -17,9 +19,9 @@ AIDP AI Agent を採用した場合は[追加構成と権限](agent.md)も確認
 |利用者|OCI CLI プロファイル|API キー方式の指定プロファイルを選ぶ。対象を限定し `oci db autonomous-database list --compartment-id "$COMPARTMENT_OCID" --profile DEFAULT --limit 1` で疎通を確認。list の成功は create 権限の証明にはならない|
 |環境管理者|Resource Manager|対象コンパートメントのスタック・ジョブの作成、参照、削除、構成・Plan・state の取得、各サービスの対象リソース作成・参照・削除を許可。State に ADMIN パスワードが保存されるため取得権限を構築担当者に限定|
 |環境管理者|専用コンパートメント、サービス上限|対象に限定して 利用者 に AIDP・ADB・バケット作成・参照を付与。AIDP で workspace、cluster、notebook、job を使えるようにする|
-|ネットワーク管理者|接続経路|利用者 端末→AIDP/Storage/ORDS は HTTPS、利用者 端末および AIDP Compute→ADB は接続記述子内の TCPS ポート。両方の許可済み出口 CIDR を指定。専用出口がない環境では workspace のプライベート接続、DNS、ルーティングを先に設計する。全アドレス許可には広げない|
+|ネットワーク管理者|接続経路|利用者 端末→AIDP/Storage/ORDS は HTTPS、利用者 端末および AIDP Compute→ADB は接続記述子内の TCPS ポート。通常と事前作成 DW では両方の許可済み出口 CIDR を指定。自動作成では ACL なしの想定を事前に確認。専用出口がない環境では workspace のプライベート接続、DNS、ルーティングを先に設計する。全アドレス許可には広げない|
 |環境管理者|専用バケット|AIDP の実行主体に原本・各層の読書きと必要な一覧・削除権限を付与。ADB にバケット読取権限を付ける工程はない|
-|実行者|AIDP Compute|練習2題ではドライバーから raw.githubusercontent.com:443 への名前解決と HTTPS を確認。失敗時は Job Run の直接取込セルのログを確認し、経路または固定版の整合性を解決後に再実行。ドライバーとワーカーで Oracle JDBC Thin を利用できること、ADB の SERVER / LOW 接続先を名前解決して TLS 接続できることを確認。Credential Store に AIDP_DEMO の資格情報を登録|
+|実行者|AIDP Compute|練習2題ではドライバーから raw.githubusercontent.com:443 への名前解決と HTTPS を確認。失敗時は Job Run の直接取込セルのログを確認し、経路または固定版の整合性を解決後に再実行。ドライバーとワーカーで Oracle JDBC Thin を利用できること、通常は SERVER / LOW、自動作成では mTLS / LOW でドライバー・ワーカーの接続を確認。Credential Store に AIDP_DEMO の資格情報を登録|
 |実行者|片付け|AIDP の実行停止と各資産の削除、バケット内オブジェクト・PAR・未完了アップロードの一覧、デモファイルの削除、ADB・AIDP・バケットの一覧参照権限を確認|
 
 ## 資格情報の確認と再開
@@ -47,11 +49,13 @@ CLI は進捗をリポジトリ外に保存します。例として専用 AIDP �
 > 手順　Secret Token を作成し、環境設定の credential_name と credential_key を使う。値には OS 資格情報ストアの今回のサービスにある AIDP_DEMO のパスワードを設定し、ジョブを実行する利用者に利用権限を付ける。
 > 再開方法　表示された `python demo.py resume ...` を実行する。資格情報の存在を照会し、Notebook 内の実接続と確認行の書き込みで値と権限を検証する。
 
-Terraform が途中で失敗した場合は同じ state から再度 plan を作り、差分を確認した上で apply します。Notebook のポーリングが中断された場合は、既存の Job Run ID を使って再開します。公開に失敗しても、直前の ADB のアラートと根拠は同じ世代を参照します。ステージングに残った失敗バッチは本番表示に含まれません。
+応答断では同じ進捗から resume します。最終失敗や tainted の場合は診断と復旧計画の承認を先に行い、再 Apply、置換、untaint、State 編集を自動実行しません。Notebook のポーリングが中断された場合は、既存の Job Run ID を使って再開します。公開に失敗しても、直前の ADB のアラートと根拠は同じ世代を参照します。ステージングに残った失敗バッチは本番表示に含まれません。
 
 ## 費用と片付け
 
-課金対象は ADB の 2 ECPU とストレージ 20 GB・バックアップ、AIDP と実行中の計算資源（ドライバーとワーカー各 1 OCPU/16 GB）、Object Storage の保管・要求・転送などです。自動終了の設定はクラスターのアイドル時間30分です。単価・契約枠は OCI または Alloy の対象契約で確認してください。
+課金対象は ADB の 2 ECPU とストレージ（通常20 GB、AI Agent 利用時は Lakehouse 1 TB）・バックアップ、AIDP と実行中の計算資源（ドライバーとワーカー各 1 OCPU/16 GB）、Object Storage の保管・要求・転送などです。自動終了の設定はクラスターのアイドル時間30分です。単価・契約枠は OCI または Alloy の対象契約で確認してください。
+
+自動作成 DB は AIDP 削除時に環境ごと失われる想定です。意思決定履歴・APEX・AI 資産の保持、退避、切離しを承認前に確認します。関連不明なら削除しません。既存 DB は切離しを別途承認し、元の DB を保持します。スタック削除後に専用 Wallet と専用資格情報だけを削除します。
 
 ### 削除の流れ
 

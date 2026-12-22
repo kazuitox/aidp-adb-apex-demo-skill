@@ -2,8 +2,8 @@
 import uuid
 from urllib.parse import quote
 
-from .resource_manager import KINDS, fingerprint, inspect_state, managed_resources, pages, require_approval, wait_until
-from . import agent, passwords
+from .resource_manager import kinds, fingerprint, inspect_state, managed_resources, pages, require_approval, wait_until
+from . import agent, passwords, lakehouse, wallet
 from .workbench import APIError, Workbench
 
 
@@ -50,17 +50,49 @@ def inventory(m):
     m.check()
     if m.state.get("approved_endpoint") and m.cfg["aidp_endpoint"] != m.state["approved_endpoint"]:
         raise ValueError("AIDP 接続先が一致しません")
+    if not m.state.get("mode") and (m.cfg.get("agent") or m.state.get("approved_agent")):
+        raise ValueError("旧 AI スタックは自動移行しません。元の構成と所有証跡を確認してください")
     if not m.state.get("apply_started"):
         if any(job.operation != "PLAN" for job in pages(m.rm.list_jobs, stack_id=m.stack)):
             raise ValueError("未追跡のジョブがあります。Stack を保持します")
         return {}, {}, False
+    method = m.state.get("mode", "standard")
+    if method != lakehouse.mode(m.cfg) or m.cfg.get("existing_adb_id") != m.state.get("existing_adb_id"):
+        raise ValueError("削除時に作成方式や既存 DB は変更できません")
+    if method != "standard" and (not m.state.get("apply_job") or m.state.get("recovery_required")):
+        raise ValueError("AI 構築が未確定です。復旧と所有確認を先に実施してください")
     ids, admin = inspect_state(m, m.tf_state())
     original = m.state.get("resource_ids", {})
     if original and any(original.get(k) != v for k, v in ids.items()):
         raise ValueError("作成時の OCID と一致しません")
-    if m.state.get("apply_job") and not m.state.get("cleanup_started") and len(ids) != len(KINDS):
+    if m.state.get("apply_job") and not m.state.get("cleanup_started") and set(ids) != set(kinds(method).values()):
         raise ValueError("Apply 後のリソースが揃っていません。Stack を保持します")
     live(m, ids)
+    ids = ids.copy()
+    if method == "aidp_new":
+        if not ids.get("aidp"):
+            raise ValueError("連動削除の対象が確定していません")
+        current = lakehouse.owned_platform(m, ids["aidp"])
+        work = lakehouse.requests_for(m, ids["aidp"])
+        db = lakehouse.linked(m, ids["aidp"])
+        if (current.ai_feature_status != "READY" or db.lifecycle_state != "AVAILABLE"
+                or {k: w.id for k, w in work.items()} != m.state["db_link"]["requests"]
+                or any(w.status != "SUCCEEDED" for w in work.values())):
+            raise ValueError("AIDP と専用 Lakehouse の関連が変わりました。削除を停止します")
+        ids["adb"] = db.id
+    if method == "existing":
+        aidp = m.state.get("sdk_aidp")
+        if not aidp or not m.state.get("sdk_sent"):
+            raise ValueError("SDK 作成の AIDP が不明です")
+        external = m.state["existing_adb_id"]
+        retained = m.db.get_autonomous_database(external).data
+        if (retained.id != external or retained.compartment_id != m.compartment
+                or retained.lifecycle_state != "AVAILABLE" or external not in m.state.get("db_before", [])):
+            raise ValueError("保持する既存 DB が利用可能か確認してください")
+        if not m.state.get("sdk_delete_sent"):
+            if lakehouse.owned_platform(m, aidp).ai_feature_status != "DISABLED":
+                raise ValueError("既存 DB が関連中です。AI 資産の退避・別途承認済みの切離し後に再確認してください")
+        ids["aidp"] = aidp
     return ids, objects(m) if "bucket" in ids else {}, admin is not None
 
 
@@ -70,6 +102,10 @@ def preview(m):
     assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp", "agent")}
     plan = {"stack": m.stack, "ids": ids, "objects": files, "assets": assets, "profile": m.cfg["profile"]}
     plan["generated"] = generated
+    plan["mode"] = state.get("mode", "standard")
+    plan["wallet"] = state.get("wallet")
+    plan["link"] = state.get("db_link")
+    plan["retained"] = state.get("existing_adb_id")
     plan["local"] = passwords.targets(state)
     # 部分的に成功した Destroy の再計画でも、最初に確認した OCID を追跡する。
     previous = state.get("deletion", {})
@@ -87,6 +123,10 @@ def preview(m):
                      "実行ID": state.get("runs", [])} if "bucket" in ids else None,
         "専用AIDP内の全データ・設定と実行履歴": assets if "aidp" in ids else None,
         "専用ADB内の全データ": "スキーマ、テーブル、APEXアプリとユーザーを含む" if "adb" in ids else None,
+        "方式": plan["mode"], "保持する既存 DB": plan["retained"],
+        "連動削除": "AIDP 削除で専用 Lakehouse も終了する想定。単独の DB 削除はしません" if plan["mode"] == "aidp_new" else None,
+        "消失範囲": "専用 Workspace・Master Catalog・AI 資産、削除対象 DB 内の APEX アプリ・意思決定履歴。保持が必要なら承認前にバックアップ・切離しを別途検討",
+        "端末専用 Wallet の削除": bool(plan["wallet"]),
         "State の ADMIN 生成記録": generated,
         "削除する端末の資格情報": plan["local"],
         "維持": "既存の IAM・ネットワーク、他のスタック、端末上の記録",
@@ -168,6 +208,9 @@ def destroy(m, approval, stage):
     if plan["stack"] != m.stack or plan["profile"] != m.cfg["profile"]:
         raise ValueError("削除計画の Stack が一致しません")
     ids = plan["ids"]
+    if (plan.get("link") != state.get("db_link") or plan.get("mode") != state.get("mode", "standard") or plan.get("wallet") != state.get("wallet")
+            or plan.get("retained") != state.get("existing_adb_id")):
+        raise ValueError("削除対象が変わりました。再承認が必要です")
     if plan.get("local") != passwords.targets(state):
         raise ValueError("端末の削除対象が変更されました。destroy-plan を再実行してください")
     generated = plan.get("generated", False)
@@ -203,6 +246,17 @@ def destroy(m, approval, stage):
             current, files, has_admin = inventory(m)
             if current != ids or has_admin != generated or files:
                 raise ValueError("Destroy 前の再照合に失敗しました。削除対象を再確認してください")
+        if plan["mode"] == "existing":
+            if not state.get("sdk_delete_sent"):
+                result = m.ai.get_ai_data_platform(ids["aidp"])
+                a = result.data
+                if (a.id != ids["aidp"] or a.ai_feature_status != "DISABLED"
+                        or any((a.freeform_tags or {}).get(k) != v for k, v in m.tags.items())):
+                    raise ValueError("既存 DB の切離し・AIDP 所有確認に失敗しました")
+                state["sdk_delete_sent"] = True
+                m.save()
+                m.ai.delete_ai_data_platform(a.id, if_match=result.headers["etag"])
+            wait_until(lambda: released(m, {"aidp": ids["aidp"]}), "SDK AIDP の削除待ち。再送は行いません")
         plan["destroy_job"] = m.job("DESTROY")
         state.pop("orm_job")
         m.save()
@@ -211,6 +265,11 @@ def destroy(m, approval, stage):
         if state.get("apply_started") and managed_resources(m):
             raise ValueError("Terraform state にリソースが残っています。Stack を保持します")
         wait_until(lambda: released(m, plan["verify_ids"]), "実リソースの削除確認中")
+        if plan["retained"]:
+            retained = m.db.get_autonomous_database(plan["retained"]).data
+            if (retained.id != plan["retained"] or retained.compartment_id != m.compartment
+                    or retained.lifecycle_state != "AVAILABLE"):
+                raise ValueError("既存 DB の保持を確認できません。Stack を保持します")
         plan["deleting_stack"] = True
         m.save()
     stage("スタック削除")
@@ -229,6 +288,7 @@ def destroy(m, approval, stage):
     wait_until(lambda: stack_status() == "DELETED", "Stack 削除確認中")
     if plan.get("local"):
         stage("端末の資格情報")
+        wallet.remove(state)
         passwords.remove(state)
     state["deleted"] = True
     return {"削除確認済み": plan["verify_ids"], "Stack削除済み": m.stack, "Destroy": plan.get("destroy_job")}

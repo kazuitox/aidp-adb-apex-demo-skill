@@ -35,10 +35,9 @@ def sqlcl(script, cwd=ROOT):
 def schema(cfg, admin_pass, loader_pass, viewer_pass):
     import oracledb
 
-    dsn = cfg["dsn"]
     if any(c in loader_pass for c in '"\r\n\0') or not loader_pass:
         raise ValueError("スキーマのパスワードに改行・二重引用符は使えません")
-    with oracledb.connect(user="ADMIN", password=admin_pass, dsn=dsn) as admin:
+    with oracledb.connect(user="ADMIN", password=admin_pass, **connection(cfg)) as admin:
         c = admin.cursor()
         version = scalar(c, "select version_no from apex_release")
         release = ".".join(version.split(".")[:2])
@@ -67,7 +66,7 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
                 pw=viewer_pass,
             )
         admin.commit()
-    with oracledb.connect(user="AIDP_DEMO", password=loader_pass, dsn=dsn) as conn:
+    with oracledb.connect(user="AIDP_DEMO", password=loader_pass, **connection(cfg)) as conn:
         c = conn.cursor()
         for ddl in re.split(r"(?m)^/\s*$", (ROOT / "db/schema.sql").read_text()):
             ddl = ddl.strip()
@@ -118,7 +117,7 @@ def import_app(cfg, loader_pass, wid, app, work):
         raise RuntimeError(
             f"SQLcl が {app} を検証できません。SQLcl の apex validate 対応を確認してください"
         )
-    with oracledb.connect(user="AIDP_DEMO", password=loader_pass, dsn=cfg["dsn"]) as conn:
+    with oracledb.connect(user="AIDP_DEMO", password=loader_pass, **connection(cfg)) as conn:
         c = conn.cursor()
         c.execute(
             "select application_id from apex_applications where workspace='AIDP_DEMO' and alias='AIDP-DEMO'"
@@ -131,8 +130,8 @@ def import_app(cfg, loader_pass, wid, app, work):
             row[0] if row else scalar(c, "select apex_application_install.get_application_id from dual")
         )
         sqlcl(
-            f'connect AIDP_DEMO/"{loader_pass}"@{cfg["dsn"]}\n'
-            f"apex import -input {app} -workspaceid {int(wid)} -schema AIDP_DEMO -id {int(app_id)} -alias AIDP-DEMO", work
+            login(cfg, "AIDP_DEMO", loader_pass)
+            + f"apex import -input {app} -workspaceid {int(wid)} -schema AIDP_DEMO -id {int(app_id)} -alias AIDP-DEMO", work
         )
         if (
             scalar(
@@ -144,3 +143,51 @@ def import_app(cfg, loader_pass, wid, app, work):
         ):
             raise RuntimeError("APEX の配備先にダッシュボードが見つかりません")
         return int(app_id)
+
+
+def connection(cfg):
+    return cfg.get("_client_connect", {"dsn": cfg["dsn"]})
+
+
+def login(cfg, user, password):
+    if re.search(r'["\r\n\x00]', password):
+        raise ValueError("SQLcl 認証形式を確認してください")
+    settings = connection(cfg)
+    folder = settings.get("wallet_location")
+    setup = f'set cloudconfig "{folder}/single.zip"\n' if folder else ""
+    return setup + f'connect {user}/"{password}"@{settings["dsn"]}\n'
+
+
+def diagnostics(cfg, admin, state, save):
+    import oracledb
+
+    result = state["db_checks"] = {}
+
+    def passed(key, value=True):
+        result[key] = value
+        save()
+        if not value:
+            raise ValueError("接続確認に失敗した項目 " + key)
+
+    with oracledb.connect(user="ADMIN", password=admin, **connection(cfg)) as conn:
+        c = conn.cursor()
+        passed("ADMIN", scalar(c, "select user from dual") == "ADMIN")
+        passed("Python SELECT 1", scalar(c, "select 1 from dual") == 1)
+        passed("TCPS LOW", scalar(c, """select count(*) from dual
+            where lower(sys_context('USERENV','NETWORK_PROTOCOL'))='tcps'
+            and lower(sys_context('USERENV','SERVICE_NAME')) like '%\\_low%' escape '\\'""") == 1)
+        passed("APEX", scalar(c, "select version_no from apex_release"))
+        passed("APEX VALID", scalar(c, "select count(*) from dba_registry where comp_id='APEX' and status='VALID'") == 1)
+        passed("APEX_ADMINISTRATOR_ROLE", scalar(c, "select count(*) from session_roles where role='APEX_ADMINISTRATOR_ROLE'") == 1)
+        passed("APEX_INSTANCE_ADMIN", scalar(c, """select count(*) from all_procedures
+            where object_name='APEX_INSTANCE_ADMIN' and procedure_name='ADD_WORKSPACE'""") > 0)
+    output = sqlcl(login(cfg, "ADMIN", admin) +
+                   "set heading off\nselect 1 from dual;\nselect 'CHECK_'||user from dual;")
+    passed("SQLcl SELECT 1", bool(re.search(r"(?m)^\s*1\s*$", output)) and "CHECK_ADMIN" in output)
+    result["APEX 管理画面"] = "未確認"
+    save()
+    if cfg.get("verify_admin_ui") is True:
+        from .screen import admin_check
+        admin_check(cfg["apex_url"], admin)
+        passed("APEX 管理画面", "ログイン・Create Workspace 確認済み")
+    return result

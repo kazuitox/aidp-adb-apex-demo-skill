@@ -29,3 +29,28 @@ def verify(url, password, details, screenshot):
             page.screenshot(path=str(screenshot), full_page=True)
         finally:
             browser.close()
+
+
+def admin_check(url, password):
+    """管理画面へのログインのみ。遷移先に管理者パスワードを送らない。"""
+    from urllib.parse import urlsplit
+    from playwright.sync_api import sync_playwright
+
+    origin = urlsplit(url)
+    if origin.scheme != "https" or not origin.hostname or origin.username or "/ords" not in origin.path:
+        raise ValueError("ADB の管理画面 URL を確認できません")
+    with sync_playwright() as engine:
+        browser = engine.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.continue_() if
+                       urlsplit(route.request.url)[:2] == origin[:2] else route.abort())
+            page.goto(url.split("/ords")[0] + "/ords/apex_admin")
+            if urlsplit(page.url)[:2] != origin[:2]:
+                raise ValueError("管理画面の接続先変更を検出しました")
+            page.get_by_label("Username", exact=True).fill("ADMIN")
+            page.locator('input[type="password"]:visible').fill(password)
+            page.get_by_role("button", name="Sign In").click()
+            page.get_by_text("Create Workspace", exact=True).first.wait_for()
+        finally:
+            browser.close()

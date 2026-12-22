@@ -210,7 +210,14 @@ class Lifecycle(unittest.TestCase):
                    "edges": {"e": dict(key="e", srcNodeId="s", srcNodeOutput="out",
                                        destNodeId="a", destNodeInput="in")}}
         self.spec["design"] = {"ai": {"canvas": diagram}}
+        self.rm.get_stack_tf_config.return_value = response(Item(content=bundle("aidp_new")))
+        changes = [{"address": addr, "mode": "managed", "change": {"actions": ["create"],
+                    "after": {"is_enable_ai_feature": True} if addr.startswith("oci_ai_") else {}}}
+                   for addr in ("oci_objectstorage_bucket.demo", "oci_ai_data_platform_ai_data_platform.demo",
+                                "random_password.admin")]
+        self.rm.get_job_tf_plan.return_value = response(Item(content=json.dumps({"resource_changes": changes})))
         plan = self.cli("plan")
+        self.assertEqual(plan["Lakehouse 方式"], "aidp_new")
         self.assertEqual(plan["AI Agent"]["type"], "CANVAS")
         code = self.cli("plan", plan["承認コード"])["承認コード"]
         self.assertEqual(self.stack.variables["enable_agent"], "true")
@@ -289,3 +296,40 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual([call.args[1:] for call in prepare.call_args_list], [expected, expected])
         for value in expected:
             self.assertNotIn(value, self.progress.read_text())
+
+    def test_ai_apply_resumes_only_monitor(self):
+        self.cfg["agent"] = dict(pathInfo="/demo", shape="shape", model="model", destination="region")
+        self.cfg.pop("allowed_clients")
+        self.env.write_text(json.dumps(self.cfg))
+        self.spec["design"] = {"ai": {"canvas": {
+            "nodes": {"s": dict(key="s", type="START_NODE"), "a": dict(key="a", type="AGENT")},
+            "edges": {"e": dict(key="e", srcNodeId="s", srcNodeOutput="out", destNodeId="a", destNodeInput="in")}}}}
+        self.rm.get_stack_tf_config.return_value = response(Item(content=bundle("aidp_new")))
+        changes = [dict(mode="managed", address=addr, change=dict(actions=["create"], after={"is_enable_ai_feature": True}))
+                   for addr in ("oci_objectstorage_bucket.demo", "oci_ai_data_platform_ai_data_platform.demo",
+                                "random_password.admin")]
+        self.rm.get_job_tf_plan.return_value = response(Item(content=json.dumps({"resource_changes": changes})))
+        initial = self.cli("plan")
+        self.assertIn("230", initial["課金範囲"])
+        self.assertIn("BYOL", initial["確認事項"])
+        plan = self.cli("plan", initial["承認コード"])
+        self.tf["resources"] = [r for r in self.tf["resources"] if r["type"] != "oci_database_autonomous_database"]
+        self.tf["outputs"] = {k: self.tf["outputs"][k] for k in ("aidp", "bucket")}
+
+        def monitor(manager, *args):
+            manager.state.update(ai_status={"AI": "READY"}, observed_db={"tb": 1})
+            return {"adb": "new", "apex_url": "https://example.org/ords"}
+
+        with patch("pipeline.lakehouse.monitor", side_effect=TimeoutError()):
+            with self.assertRaises(SystemExit):
+                self.cli("apply", plan["承認コード"])
+        with patch("pipeline.lakehouse.monitor", side_effect=monitor):
+            self.assertEqual(self.cli("resume")["adb"], "new")
+            self.assertEqual(self.events, ["PLAN", "APPLY"])
+            run = self.cli("run")
+            self.assertIn("追加実行", run)
+            with patch("pipeline.cloud.clients", side_effect=TimeoutError()) as clients:
+                with self.assertRaises(SystemExit):
+                    self.cli("run", run["承認コード"])
+                clients.assert_called_once()
+        self.assertNotIn("test-only-ADMIN-value", self.progress.read_text())

@@ -12,6 +12,13 @@ WARNING = (
 )
 
 
+def warning(method):
+    if method == "existing":
+        return ("既存 DB の ADMIN は端末の OS 資格情報から SDK と接続検証に使い、Terraform State に保存しません。"
+                "新規 DB 方式では ADMIN が State に保存され、取得者が読めます。State を共有しないでください。")
+    return WARNING
+
+
 def backend():
     import keyring
 
@@ -35,12 +42,12 @@ def generate():
             return value
 
 
-def prepare(state, save):
+def prepare(state, save, requested=ACCOUNTS):
     store = backend()
     name = service(state)
     accounts = state.setdefault("local_accounts", [])
     values = []
-    for account in ACCOUNTS:
+    for account in requested:
         value = store.get_password(name, account)
         if account not in accounts and state.get("pending_account") != account:
             if value is not None:
@@ -66,7 +73,7 @@ def targets(state):
     names = list(state.get("local_accounts", []))
     if state.get("pending_account"):
         names.append(state["pending_account"])
-    if any(name not in ACCOUNTS for name in names):
+    if any(name not in (*ACCOUNTS, "SINGLE_WALLET") for name in names):
         raise ValueError("対象外の資格情報が含まれています")
     return {"サービス": service(state), "アカウント": names} if names else None
 

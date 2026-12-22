@@ -32,6 +32,11 @@ description: チャットや添付メモで受け取った要件から Oracle AI
 
 ## AIDP AI Agent を採用する場合
 
+- [Lakehouse の方式と復旧](../../../docs/lakehouse.md)を最初に確認する。新規は `aidp_new` を推奨し、AIDP が Lakehouse を作る。通常の非 AI は OLTP 20 GB のまま。事前作成 DW 1 TB は明示選択のみ。既存 DB は `existing` を明示し、AI 接続・読取まで。スキーマ、公開、APEX 配備の権限は含めない。既存スタックを移行しない。
+- スタック・基盤の各承認前に、方式、実際の管理主体、ADMIN の扱い、既定 Master Catalog Compute 最低230 AIDP Units/時、DW 2 ECPU・1 TB、CPU 自動拡張、BYOL 適用可否とライセンス込みとの差、公開範囲・ACL・mTLS、Spark・AI Compute、Generative AI 推論費用、連動削除を説明する。BYOL と公開範囲の許可がなければ作成しない。
+- `inspect-ai` で AIDP・Workspace・作成と有効化の両作業要求・AI 状態・DB の6項目を照合する。途中ログだけで失敗扱いしない。DB 所有不明・条件差異・最終失敗・tainted なら停止。再 Apply、置換、untaint、State 編集、ACL 緩和、SDK への自動切替は禁止。SDK 成功と Terraform 実機検証を区別する。
+- `verify-db` で端末の SINGLE Wallet、Python・SQLcl、APEX 権限と管理画面の結果を分ける。Spark の外部カタログと直接 JDBC は別試験。端末の Wallet やパスを送らない。実ワーカーでの検証前に公開しない。新規 AI の `run` は追加実行の承認を得てからコードを指定する。削除前に DB・APEX・意思決定履歴の退避と保持対象、切離し要否を確認する。
+
 - **CANVAS を第一候補**にする。業務担当者が画面上で質問からツール、回答までを追える利点を示す。表現できない処理は理由と CODE 案を説明し、変更の合意を得る。自動配備の対象は CANVAS。
 - [Agent の構成と操作](../../../docs/agent.md)を読み、合意した回答例から Codex がノード・ツール・接続を設計する。モデルと送信先、参照権限、Volume、SQL Tool のカタログ、Lakehouse、AI Compute を確認する。仕様の `design.ai.canvas` と環境の `agent` を対で用意し、構築中は同じ `--spec` と `--env` を指定する。
 - 作成計画で追加費用と送信項目を示し、承認後に通常の構築手順で配備する。API 検証、ACTIVE、回答の業務検証を区別して報告する。削除時は Deployment・Agent・AI Compute のキーも提示し、承認後に専用資産の削除を確認する。

@@ -55,6 +55,23 @@ def publish(spark, aidputils, cfg, gold_path, snapshot_id):
         props.setProperty(key, options[key])
     conn = jvm.oracle.jdbc.OracleDriver().connect(options["url"], props)
     try:
+        if "?TNS_ADMIN=" in cfg["dsn"]:
+            if spark.sparkContext.master.startswith("local"):
+                raise RuntimeError("分散 JDBC の検証にローカル実行は使えません")
+            sql = ("select upper(user) as WHO, lower(sys_context('USERENV','NETWORK_PROTOCOL')) as TRANSPORT, "
+                   "lower(sys_context('USERENV','SERVICE_NAME')) as SERVICE from dual")
+            statement = conn.createStatement()
+            try:
+                result = statement.executeQuery(sql)
+                if (not result.next() or result.getString(1) != "AIDP_DEMO" or result.getString(2) != "tcps"
+                        or "_low" not in result.getString(3)):
+                    raise RuntimeError("ドライバーの認証・TCPS・LOW が一致しません")
+            finally:
+                statement.close()
+            worker = spark.read.format("jdbc").options(**options).option("query", sql).load().collect()
+            if (len(worker) != 1 or worker[0][0] != "AIDP_DEMO" or worker[0][1] != "tcps"
+                    or "_low" not in worker[0][2]):
+                raise RuntimeError("Spark JDBC 読み取りの認証・TCPS・LOW が一致しません")
         conn.setAutoCommit(False)
         # Spark は別接続でステージングを確定する。公開処理はこのバッチのみ参照する。
         n_alerts, n_rows = stage_gold(spark, gold_path, batch, options)
@@ -74,3 +91,22 @@ def publish(spark, aidputils, cfg, gold_path, snapshot_id):
         raise
     finally:
         conn.close()
+
+
+def spark_target(cfg, adb):
+    """端末の接続別名やパスを Spark JDBC 設定に流用しない。"""
+    import re
+
+    if not getattr(adb, "is_mtls_connection_required", False):
+        return cfg["dsn"]
+    proof = cfg.get("spark_mtls") or {}
+    if proof.get("mode") == "CATALOG":
+        raise ValueError("外部カタログの読取・追記は JDBC 公開の証明になりません")
+    path = proof.get("wallet_dir", "")
+    if (proof.get("mode") != "JDBC" or proof.get("adb") != adb.id
+            or proof.get("aidp") != cfg["aidp"]
+            or not re.fullmatch(r"/opt/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", path)
+            or not all(isinstance(proof.get(k), str) and proof[k].strip()
+                       for k in ("driver", "executor", "write_replay", "checked_on", "secure_mount"))):
+        raise ValueError("AIDP 専用 Wallet 配置とドライバー・実ワーカー・再実行の検証記録が必要です")
+    return adb.db_name.lower() + "_low?TNS_ADMIN=" + path

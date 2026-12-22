@@ -13,6 +13,13 @@
   "credential_name": "",
   "credential_key": "",
   "procedures": {
+    "wallet": {
+      "mode": "",
+      "status": "未確認",
+      "evidence": "",
+      "checked_on": "",
+      "alternative": ""
+    },
     "agent": {
       "mode": "",
       "status": "未確認",

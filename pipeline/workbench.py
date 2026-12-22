@@ -74,12 +74,22 @@ class Workbench:
             raise RuntimeError(f"{path} に同名の項目が複数あります")
         return found[0] if found else None
 
+    def workspace_status(self, state, save):
+        ws = self.select("/workspaces", "displayName", self.cfg["demo_id"])
+        if not ws:
+            return None
+        if not ws.get("key") or state.get("default_ws", ws["key"]) != ws["key"]:
+            raise ValueError("既定 Workspace が変更されました")
+        state["default_ws"] = ws["key"]
+        save()
+        return ws.get("lifecycleState")
+
     def prepare(self, state, save):
         name = self.cfg["demo_id"]
         ws = self.select("/workspaces", "displayName", name)
         if not ws:
             raise RuntimeError("Terraform が作成した既定ワークスペースを取得できません")
-        if state.get("workspace", ws["key"]) != ws["key"]:
+        if state.get("workspace", state.get("default_ws", ws["key"])) != ws["key"]:
             raise ValueError("保存済みの Workspace と一致しません")
         state["workspace"] = ws["key"]
         save()

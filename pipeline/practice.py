@@ -75,7 +75,7 @@ class Practice:
 
     def verify_database(self, cfg, loader, spec, scenario, version):
         import oracledb
-        with oracledb.connect(user="AIDP_DEMO", password=loader, dsn=cfg["dsn"]) as conn:
+        with oracledb.connect(user="AIDP_DEMO", password=loader, **oracle.connection(cfg)) as conn:
             c = conn.cursor()
             if oracle.scalar(c, "select snapshot from demo_receipt where singleton=1") != version:
                 raise RuntimeError("公開済みスナップショットが入力と異なります")
