@@ -1,6 +1,9 @@
 ---
 config:
   theme: base
+  sequence:
+    actorMargin: 24
+    width: 140
   themeVariables:
     actorBkg: '#e0edff'
     actorBorder: '#5296ff'
@@ -14,45 +17,49 @@ config:
     fontFamily: 'Arial, Hiragino Sans, sans-serif'
 ---
 sequenceDiagram
+    accTitle: 1デモ・1スタック・1 ALH の構築手順
     actor U as 利用者
     participant C as Codex<br/>PC で demo.py を実行
     participant R as OCI Resource Manager
     participant W as AIDP<br/>Workbench
-    participant A as ADB・APEX
+    participant A as 共用 ALH 1台<br/>AI・業務・APEX
 
     rect rgb(234, 243, 255)
-        Note over U,A: ① AI要件のヒアリング
-        U->>C: 顧客対応を支援するAI Agentを作りたい
-        C-->>U: Agentの役割・利用データ・ツールを提案
-        U->>C: アーキテクチャを承認
+        Note over U,A: ① デモの要件を決める（1デモ・1スタック・1 ALH）
+        U->>C: 解約リスクが高い理由を<br/>AI Agent で説明したい
+        C-->>U: ダミーデータの規模と<br/>ALH 1台の共用案を提示
+        U->>C: データと構成を決定
     end
     rect rgb(255, 245, 220)
         Note over U,A: ② OCI の基盤を作る（Resource Manager が Terraform を実行）
-        C-->>U: リージョン・コンパートメント・スタック名を提示
-        U->>C: 専用スタックの作成を承認
-        C->>R: OCI SDK で Terraform 定義を登録<br/>スタックを作成し、Plan を実行
+        C-->>U: リージョン・コンパートメント<br/>スタック名を提示
+        U->>C: 専用スタック1件の作成を承認
+        C->>R: OCI SDK でスタック作成<br/>Terraform Plan を実行
         R-->>C: 作成予定のリソースと仕様
-        C-->>U: 作成対象・スペック・課金範囲を提示
+        C-->>U: ALH 1台を含む仕様・費用と<br/>State の注意点を提示
         U->>C: 基盤の作成を承認
-        C->>R: 承認済みの計画を適用（Apply）
-        R->>R: Object Storage に専用バケットを作成
-        R->>A: ADB を作成
-        R->>W: AIDP と既定ワークスペースを作成
-        R-->>C: 作成したリソースの識別子と接続情報
+        C->>R: 承認後に Apply
+        R->>R: 専用バケットを作成<br/>（Object Storage）
+        R->>W: AI 有効の AIDP と<br/>既定 Workspace を作成
+        W->>A: ALH を1台、自動作成
+        R-->>C: Apply 結果と AIDP ID
+        C->>W: AI 有効化と既存カタログを確認
+        C->>A: 作成履歴と DB の所有関係を照合
     end
     rect rgb(228, 245, 237)
         Note over U,A: ③ データ加工の仕組みを作る（Codex が AIDP の REST API で Notebook を登録・実行）
-        C->>A: ADB に接続し、SQL と PL/SQL でテーブルと APEX ワークスペースを作成
+        C->>A: Wallet で接続し、業務専用スキーマ・公開処理・APEX ワークスペースを作成
         C->>W: API で Spark の計算環境を作成
         C->>W: 仕様から生成した Notebook を API で登録
-        C->>W: API でジョブを作成し、Notebook を実行
-        W->>W: Spark で Bronze・Silver・Gold を生成
-        W->>A: JDBC で Gold を直接書き込み
+        C->>W: API でジョブを作成・実行
+        W->>W: ダミーデータを生成し<br/>Bronze・Silver・Gold に加工
+        W->>A: Spark JDBC で Gold を投入<br/>PL/SQL で業務表に公開
         W-->>C: ジョブの実行結果
     end
     rect rgb(255, 240, 213)
         Note over U,A: ④ AI Agent を作る（Codex が AIDP の REST API で作成・検証・配備）
-        C->>W: Agent 専用の計算環境（AI Compute）を作成
+        C->>W: 参照可能な業務表と SQL Tool の権限を確認
+        C->>W: Agent 専用の AI Compute を作成
         C->>W: CANVAS の定義を送信して Agent を作成
         C->>W: Agent の処理フローを検証
         W-->>C: 検証結果
@@ -61,7 +68,7 @@ sequenceDiagram
     end
     rect rgb(234, 243, 255)
         Note over U,A: ⑤ APEX 画面を公開する（Codex が SQLcl でアプリを検証・インポート）
-        C->>A: SQLcl で APEX アプリの定義を検証し、ワークスペースに取り込み
+        C->>A: SQLcl で検証し、Gold を公開した ALH の APEX にアプリを配備
         C->>A: ブラウザーでログインし、画面の件数と明細を照合
-        C-->>U: APEX URL・Agent 情報・検証結果・HTML 説明資料
+        C-->>U: APEX URL・Agent 情報<br/>検証結果・HTML 説明資料
     end

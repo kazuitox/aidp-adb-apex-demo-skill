@@ -2,7 +2,7 @@
 
 Codex に作りたいデモの要件を伝え、データの加工から業務画面の構築までを進めるための Skill です。Oracle AI Data Platform（AIDP）でデータを加工し、Autonomous Database（ADB）に保存した結果を Oracle APEX で確認します。
 
-![定額制サービスの解約率に悩むお客様向けに分析デモを依頼する例。Codex がダミーデータを使った解約リスクの分析を提案し、利用者が AI による理由の説明を追加で希望します。](docs/images/getting-started.svg)
+![定額制サービスの解約率に悩むお客様向けに分析デモを依頼する例。Codex がダミーデータを使った解約リスクの分析を提案し、AIDP が自動作成する ALH 1台を AI・業務データ・Gold・APEX で共用します。](docs/images/getting-started.svg)
 
 **OCI の作成先や認証設定が未定でも、相談を始められます。** 秘密鍵やパスワードはチャットや添付メモに含めないでください。
 
@@ -209,22 +209,22 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 
 ## OCI に構築する
 
-### 構築の流れ（顧客対応を支援する AI Agent の例）
+### 構築の流れ（解約リスクの理由を説明する AI Agent の例）
 
 **Terraform が担当するのは、②の OCI 基盤の作成までです。** Codex は利用者の PC で `demo.py` を実行し、工程に応じて操作先を切り替えます。
 
 | 工程 | Codex がどこに、何を依頼するか |
 | --- | --- |
-| ② OCI 基盤 | OCI の Terraform 実行サービス「Resource Manager」に構成ファイルを登録します。利用者が作成計画を承認すると、通常は Resource Manager が AIDP、既定 Workspace、ADB、バケットを作成します。図の AI 新規例では DB 作成を AIDP に委ねます。 |
-| ③ Notebook とジョブ | Codex がデモ仕様から Notebook を生成し、AIDP の REST API を呼び出して Spark の計算環境を作成し、Notebook を登録します。続いてジョブを登録・起動すると、AIDP がデータを加工し、結果を ADB に直接書き込みます。 |
+| ② OCI 基盤 | OCI の Terraform 実行サービス「Resource Manager」に構成ファイルを登録します。承認後、専用スタック1件で AIDP、既定 Workspace、Object Storage のバケットを作成します。AIDP が ALH を1台自動作成し、AI・業務データ・Gold・APEX で共用します。 |
+| ③ Notebook とジョブ | Codex がデモ仕様から Notebook を生成し、AIDP の REST API を呼び出して Spark の計算環境を作成し、Notebook を登録します。続いてジョブを登録・起動すると、AIDP がデータを加工し、Gold を Spark JDBC で共用 ALH の業務専用スキーマに直接書き込みます。 |
 | ④ AI Agent | Agent を採用した場合は、Codex が AIDP の REST API で専用の計算環境と Agent を作成します。処理フローの検証に成功すると、Agent を配備して呼び出し先 URL を取得します。 |
-| ⑤ APEX 画面 | Codex が PC 上の Oracle のコマンドラインツール「SQLcl」でアプリを検証し、③で準備した APEX ワークスペースに取り込みます。ブラウザーでログインして件数と明細を確認します。 |
+| ⑤ APEX 画面 | Codex が PC 上の Oracle のコマンドラインツール「SQLcl」でアプリを検証し、③で同じ ALH に準備した APEX ワークスペースに取り込みます。ブラウザーでログインして件数と明細を確認します。 |
 
-![顧客対応を支援する AI Agent の構築例。① 要件を確認し、② Resource Manager が Terraform で基盤を作成。③④ Codex が AIDP の API で Notebook、ジョブ、Agent を構築し、⑤ SQLcl で APEX アプリを配備する。](docs/images/lifecycle.png)
+![解約リスク分析の構築例。① 要件を確認し、② 専用スタックで AIDP とバケットを作成。AIDP が共用 ALH を1台自動作成。③④ Codex が AIDP の API で Notebook、ジョブ、Agent を構築し、⑤ SQLcl で APEX アプリを配備する。](docs/images/lifecycle.svg)
 
-[図を大きく開く](docs/images/lifecycle.png) · [構築の承認手順](#作成を承認する) · [中断時の再開方法](#中断したとき) · [削除の手順](#デモ終了後に環境を削除する)
+[図を大きく開く](docs/images/lifecycle.svg) · [構築の承認手順](#作成を承認する) · [中断時の再開方法](#中断したとき) · [削除の手順](#デモ終了後に環境を削除する)
 
-②では**スタック作成と基盤構築を別々に承認**します。標準の練習デモでは④を省き、⑤で ADB のデータを参照する画面を配備します。APEX から Agent を呼び出す機能とテスト質問による回答確認は、案件ごとに実装・検証します。
+②では**スタック作成と基盤構築を別々に承認**します。この図は新規 AI デモの構築例です。Spark の mTLS 接続と Agent の業務データ参照は対象環境で検証します。AI を使わない練習デモでは Terraform が通常の ADB を作成し、④を省き、⑤で ADB のデータを参照する画面を配備します。APEX から Agent を呼び出す機能とテスト質問による回答確認は、案件ごとに実装・検証します。
 
 初回に Credential Store の登録などが必要な場合は、Codex が作業を一時停止して操作と再開方法を案内します。
 

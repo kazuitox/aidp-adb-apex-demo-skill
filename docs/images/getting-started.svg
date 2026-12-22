@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1360" height="552" viewBox="0 0 1360 552" role="img" aria-labelledby="title desc" lang="ja">
   <title id="title">解約を減らすための分析デモを Codex と相談し、承認後に OCI に構築する例</title>
-  <desc id="desc">定額制サービスの解約率に悩むお客様向けに分析デモを依頼する例。Codex がダミーデータを使った解約リスクの分析を提案し、利用者が AI による理由の説明を追加で希望します。承認後に OCI Resource Manager が基盤を構築します。</desc>
+  <desc id="desc">定額制サービスの解約率に悩むお客様向けに分析デモを依頼する例。Codex がダミーデータを使った解約リスクの分析を提案し、利用者が AI による理由の説明を追加で希望します。Terraform が AIDP とバケットを作成し、AIDP が自動作成した ALH 1台を AI・業務データ・Gold・APEX で共用します。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M0 0 10 5 0 10Z" fill="#096861"/>
@@ -64,31 +64,42 @@
     <path d="M175 478H829Q825 496 805 496H199Q179 496 175 478" fill="#17344d"/>
     <path d="M451 478H553L545 486H459Z" fill="#9db5cb"/>
     <text x="502" y="530" font-size="21" font-weight="700">利用者の PC</text>
-    <!-- Terraform が作成する 3 リソースと任意の利用サービス -->
+    <!-- 新規 AI デモの作成主体と共用範囲 -->
     <rect x="859" y="75" width="482" height="451" rx="19" fill="#e1f3ed" stroke="#97c6b9" stroke-width="2"/>
-    <text x="1100" y="111" font-size="25" font-weight="700" fill="#096861">OCI</text>
-    <path d="M807 158H886" stroke="#096861" stroke-width="3" marker-end="url(#arrow)"/>
-    <rect x="892" y="128" width="416" height="60" rx="10" fill="#096861"/>
-    <text x="1100" y="165" font-size="21" font-weight="700" fill="white">Resource Manager（Terraform）</text>
-    <path d="M930 188V398" stroke="#096861" stroke-width="3"/>
-    <rect x="897" y="197" width="66" height="32" rx="8" fill="#096861"/>
-    <text x="930" y="220" fill="#fff" font-size="19" font-weight="700">作成</text>
+    <text x="1100" y="109" font-size="22" font-weight="700" fill="#096861">OCI ｜ 1デモ・1スタック・1 ALH</text>
+    <path d="M807 151H880" stroke="#096861" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="886" y="124" width="428" height="54" rx="10" fill="#096861"/>
+    <text x="1100" y="159" font-size="21" font-weight="700" fill="white">Resource Manager（Terraform）</text>
     <g stroke="#096861" stroke-width="3" fill="none" marker-end="url(#arrow)">
-      <path d="M930 244H1012"/>
-      <path d="M930 318H1012"/>
-      <path d="M929 398H1012"/>
+      <path d="M987 178V227"/>
+      <path d="M1213 178V227"/>
+      <path d="M1213 287V335"/>
+    </g>
+    <g fill="#096861" font-size="19" font-weight="700">
+      <text x="1100" y="212">作成</text>
+      <text x="1100" y="320">AIDP が自動作成</text>
     </g>
     <g fill="#fff" stroke="#97c6b9" stroke-width="1.5">
-      <rect x="1019" y="203" width="289" height="70" rx="10"/>
-      <rect x="1019" y="283" width="289" height="70" rx="10"/>
-      <rect x="1019" y="363" width="289" height="70" rx="10"/>
+      <rect x="886" y="233" width="202" height="54" rx="10"/>
+      <rect x="1112" y="233" width="202" height="54" rx="10"/>
     </g>
     <g font-size="21" font-weight="700">
-      <text x="1163" y="245">AIDP</text>
-      <text x="1163" y="325">ADB</text>
-      <text x="1163" y="405">Object Storage</text>
+      <text x="987" y="267">Object Storage</text>
+      <text x="1213" y="267">AIDP</text>
     </g>
-    <rect x="892" y="450" width="416" height="58" rx="10" fill="#f7fffd" stroke="#47847d" stroke-dasharray="6 4" stroke-width="1.6"/>
-    <text x="1100" y="487" font-size="20" font-weight="600" fill="#096861">Generative AI</text>
+    <rect x="886" y="341" width="428" height="112" rx="12" fill="#fff" stroke="#096861" stroke-width="2"/>
+    <text x="1100" y="375" font-size="21" font-weight="700">Autonomous AI Lakehouse（ALH）</text>
+    <g fill="#e1f3ed">
+      <rect x="897" y="391" width="88" height="47" rx="8"/>
+      <rect x="993" y="391" width="210" height="47" rx="8"/>
+      <rect x="1211" y="391" width="92" height="47" rx="8"/>
+    </g>
+    <g font-size="18" font-weight="600">
+      <text x="941" y="421">AI 機能</text>
+      <text x="1098" y="421">業務データ・Gold</text>
+      <text x="1257" y="421">APEX</text>
+    </g>
+    <rect x="886" y="467" width="428" height="44" rx="10" fill="#f7fffd" stroke="#47847d" stroke-dasharray="6 4" stroke-width="1.6"/>
+    <text x="1100" y="496" font-size="20" font-weight="600" fill="#096861">Generative AI</text>
   </g>
 </svg>
