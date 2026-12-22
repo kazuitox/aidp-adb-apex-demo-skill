@@ -34,7 +34,9 @@ description: チャットや添付メモで受け取った要件から Oracle AI
 
 - 新規 Agent・RAG・ナレッジベースは **1デモ・1スタック・1 ALH** を提案する。「AIDP から Autonomous AI Lakehouse を1台自動作成し、AI 機能、業務データ、Gold、APEX で共用します。業務データは専用スキーマに格納します。追加の ADB は不要です」と伝える。台数を毎回質問しない。Agent なしで AIDP の AI 基盤が必要なら環境 JSON で `"aidp_ai": true` を指定する。機能選定、データ設計、実際の作成は別々に承認を得る。
 - 契約、既存 DB、独立した保持、分離・性能・可用性、本番再現などの制約がある場合だけ2台を比較する。1台で成立しない理由、利点、追加料金、ネットワーク、運用負荷、削除・保持への影響を説明する。明示承認前に追加しない。自動 ALH は有料で、バックアップを含め1台分だけ計上する。Embedding・Rerank も確認する。
-- `inspect-catalog` で同一 ALH の既存外部カタログを調べる。接続ユーザー、最小権限、可視表、新規スキーマの同期、Spark 読取・書込、SQL Tool を個別確認する。安全な自動カタログを優先し、不足なら同じ ALH の専用ユーザー・専用カタログを提案する。ADMIN や AIDP 管理スキーマに業務表を作らない。Spark 障害時は接続・権限・Wallet を調べる。
+- 新規 AI の Gold 投入は[外部カタログ手順](../../../docs/catalog-loading.md)を読む。実績のある外部カタログ方式を第一候補とし、`inspect-catalog` で同じ ALH の自動カタログを確認する。安全に再利用できなければ専用ユーザーと専用カタログを提案する。合意した経路を明示設定し、既存 JDBC 案件は変更しない。
+- Spark 起動前に `catalog-setup` で成功構成との差分・SQL を一括提示。DWROLE と共有 DATA_PUMP_DIR の影響を説明し、承認された差分だけを適用する。最小権限の段階調査は明示依頼時のみ。ログイン不可の所有者、投入、APEX、Agent の主体を分ける。ADMIN・管理領域への業務表作成は禁止。
+- 1ジョブで既知行・追記・再読取・SKIP を試す。専用 Spark は成功・失敗時に STOPPED を確認し、SQLcl 照合後に DB で公開する。失敗時は再起動前に `load-history` と権限を確認する。診断用 PAR は通常処理に使わず、停止中に発行と即時失効を別承認する。失効未確認は `recover-copy` を優先する。
 - 削除前に[保持方針](../../../docs/lakehouse.md#復旧と削除)を確認する。全削除、切離し保持、退避後削除、環境維持と Compute 停止から実現可能なものだけ提示する。保持対象があれば事前整理・Destroy を停止する。AI 無効化と本体削除を区別する。共用 ALH を含む全削除の選択時のみ `alh_retention` を `delete` にし、削除計画を提示して別途承認を得る。
 
 - [Lakehouse の方式と復旧](../../../docs/lakehouse.md)を最初に確認する。新規は `aidp_new` を推奨し、AIDP が Lakehouse を作る。通常の非 AI は OLTP 20 GB のまま。事前作成 DW 1 TB は明示選択のみ。既存 DB は `existing` を明示し、AI 接続・読取まで。スキーマ、公開、APEX 配備の権限は含めない。既存スタックを移行しない。
@@ -52,7 +54,7 @@ description: チャットや添付メモで受け取った要件から Oracle AI
 
 練習では AIDP Notebook から raw.githubusercontent.com へ HTTPS で接続し、Oracle 公式 CSV を直接取得する。`pipeline/sources.json` の固定版と SHA-256 を検証し、原本と Bronze・Silver・Gold を専用バケットに保存する。Gold は Spark JDBC で ADB へ直接書き込む。件数と指標を照合し、0件でも実テーブルと受領記録を一括更新する。失敗時も PC 中継は行わない。
 
-AIDP のバケット読書き、Credential Store、ドライバーとワーカーから ADB への JDBC / TLS 接続を確認する。ADB 用のバケット読取 IAM 設定は不要。接続失敗時は該当工程と再開手順を示す。ローカルの説明用 Notebook や組み込み DB の検証結果は実機結果と区別する。
+原本バケットへの読書きを確認する。JDBC 選択時に限り Credential Store と Driver・Worker の JDBC / TLS 証跡を要求する。手動操作が必要なら「⚠ 手動操作が必要です。構築を一時停止しています」と明示し、完了工程・操作対象・手順・再開方法を示す。再開時に結果を照合する。ローカル検証と実機結果を区別する。
 
 ## APEX 画面の新規作成・変更
 

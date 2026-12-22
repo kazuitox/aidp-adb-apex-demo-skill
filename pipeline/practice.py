@@ -113,7 +113,7 @@ class Practice:
             "aidp": [("Bronze", "原本を取込", "各 CSV の列を保持", "3 種類", "Parquet"),
                      ("Silver", "型を統一", join, "ID ごとに整理", "重複除去"),
                      ("Gold", "対象を抽出", "条件に合う対象と根拠を集計", count, "集計・明細")],
-            "adb": [("実テーブル", "JDBC で公開", m.METRIC, total, "検証後に更新"),
+            "adb": [("実テーブル", "PL/SQL で公開" if report.get("transfer") else "JDBC で公開", m.METRIC, total, "検証後に更新"),
                     ("APEX", "対象を確認", "対象 ID で根拠を表示", first or "該当なし", "業務フォロー管理")],
             "outcome": f'{period} ｜ 要確認対象 {count}、根拠明細{report["evidence"]}件',
             "screen_title": m.TITLE,

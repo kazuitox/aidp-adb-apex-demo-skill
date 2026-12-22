@@ -93,8 +93,11 @@ def publish(spark, aidputils, cfg, gold_path, snapshot_id):
         conn.close()
 
 
-def check_routes(report):
+def check_routes(report, catalog_stage=None):
+    # 専用経路は対象の照合後に Notebook 内で追記試験を行う。
     for op, route in report["経路"].items():
+        if op == "write" and catalog_stage and route["方式"] in ("dedicated_catalog", "auto_catalog"):
+            continue
         if not route["証跡あり"]:
             raise ValueError(f"{op} の実機証跡不足。同じ ALH の接続・権限・Wallet を確認してください")
         if op == "write" and route["方式"] != "jdbc":
@@ -118,3 +121,58 @@ def spark_target(cfg, adb):
                        for k in ("driver", "executor", "write_replay", "checked_on", "secure_mount"))):
         raise ValueError("AIDP 専用 Wallet 配置とドライバー・実ワーカー・再実行の検証記録が必要です")
     return adb.db_name.lower() + "_low?TNS_ADMIN=" + path
+
+
+def catalog_append(spark, table, frame, batch):
+    """専用ステージだけに追記。再開時は既存行を値まで比較して不足分だけを補う。"""
+    from pyspark.sql import functions as F
+
+    cols = frame.columns
+    keys = ["BATCH_ID", "KIND", "DETAIL_ID"]
+
+    def read():
+        source = spark.table(table)
+        if [x.upper() for x in source.columns] != cols:
+            raise ValueError("カタログ列順不一致")
+        return source.where(F.col("BATCH_ID") == batch).select(*cols)
+
+    if frame.groupBy(*keys).count().where("count > 1").take(1):
+        raise ValueError("Gold ID 重複")
+    previous = read()
+    if previous.exceptAll(frame).take(1):
+        raise ValueError("同一 ID の内容が異なります")
+    missing = frame.join(previous, keys, "left_anti").select(*cols)
+    # 同じ表からの読取と書込を分ける。小規模デモのデータは Spark 内だけで保持。
+    payload = missing.localCheckpoint(eager=True)
+    try:
+        changed = bool(payload.take(1))
+        if changed:
+            payload.coalesce(1).write.mode("append").insertInto(table)
+    finally:
+        payload.unpersist()
+    actual = read()
+    if frame.exceptAll(actual).take(1) or actual.exceptAll(frame).take(1):
+        raise ValueError("追記後の再読取が一致しません")
+    return "APPEND" if changed else "SKIP"
+
+
+def stage_catalog(spark, path, table, batch, version, marker):
+    from pyspark.sql import functions as F
+
+    source = spark.table(table)
+    if source.where((F.col("BATCH_ID") == marker) & (F.col("KIND") == "K")
+                    & (F.col("DETAIL_ID") == marker)).count() != 1:
+        raise ValueError("接続先の確認行が一致しません")
+    details = spark.read.parquet(path + "/evidence")
+    totals = spark.read.parquet(path + "/alerts")
+    n, total = details.agg(F.count("*"), F.sum("metric_value")).first()
+    rows = details.select(F.lit(batch), F.lit("E"), "alert_id", "detail_id", "entity_name", "reason",
+                          F.col("metric_value").cast("long"), F.lit(0).cast("long"))
+    alerts = totals.select(F.lit(batch), F.lit("A"), "alert_id", "alert_id", "entity_name", F.lit("-"),
+                           F.col("total_value").cast("long"), F.col("detail_count").cast("long"))
+    manifest = spark.range(1).select(*[F.lit(v) for v in (batch, "P", version, version, "-", "-", total or 0, n)])
+    frame = rows.union(alerts).union(manifest).toDF(
+        "BATCH_ID", "KIND", "ALERT_ID", "DETAIL_ID", "ENTITY_NAME", "REASON", "METRIC_VALUE", "DETAIL_COUNT")
+    print(catalog_append(spark, table, frame, batch), n)
+    if catalog_append(spark, table, frame, batch) != "SKIP":
+        raise ValueError("同一バッチの再実行に失敗しました")

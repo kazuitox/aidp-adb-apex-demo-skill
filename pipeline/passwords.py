@@ -73,7 +73,7 @@ def targets(state):
     names = list(state.get("local_accounts", []))
     if state.get("pending_account"):
         names.append(state["pending_account"])
-    if any(name not in (*ACCOUNTS, "SINGLE_WALLET") for name in names):
+    if any(name not in (*ACCOUNTS, "SINGLE_WALLET", "CATALOG_LOAD", "CATALOG_READER") for name in names):
         raise ValueError("対象外の資格情報が含まれています")
     return {"サービス": service(state), "アカウント": names} if names else None
 

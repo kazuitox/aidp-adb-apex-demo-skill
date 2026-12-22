@@ -72,15 +72,22 @@ def render(cfg, version, scenario):
     cell("code", inspect.getsource(samples.gold)
          + f"\nev = gold(spark, data, {predicate!r}, base)\n"
          + "spark.read.parquet(base + '/gold/alerts').show()\nev.show(truncate=False)" + verify)
-    cell(
-        "markdown",
-        "## ADB に公開する\nGold の集計・明細と確認用1行を Spark JDBC で DEMO_STAGE に直接書き込みます。ADB が件数と指標を検証し、実テーブルを更新します。最後の件数を APEX と照合してください。",
-    )
-    safe = {k: cfg[k] for k in ("dsn", "credential_name", "credential_key")}
-    cell(
-        "code",
-        publish_source() + f"\npublish(spark, aidputils, {safe!r}, base + '/gold', snapshot_id)",
-    )
+    if cfg.get("_catalog_stage"):
+        cell("markdown", "## 外部カタログでステージに追記する\n既知行と列順を確認し、Gold の集計・明細・件数を追記します。再読取と同一 ID の SKIP を確認後、DB 側で別途公開します。")
+        args = cfg["_catalog_stage"]
+        cell("code", inspect.getsource(publish.catalog_append) + "\n" + inspect.getsource(publish.stage_catalog)
+             + f"\ntry:\n    stage_catalog(spark, base + '/gold', {args['table']!r}, {args['batch']!r}, snapshot_id, {args['marker']!r})"
+             + "\nexcept Exception:\n    raise RuntimeError('外部カタログ投入失敗。権限と LOAD 履歴を確認') from None")
+    else:
+        cell(
+            "markdown",
+            "## ADB に公開する\nGold の集計・明細と確認用1行を Spark JDBC で DEMO_STAGE に直接書き込みます。ADB が件数と指標を検証し、実テーブルを更新します。最後の件数を APEX と照合してください。",
+        )
+        safe = {k: cfg[k] for k in ("dsn", "credential_name", "credential_key")}
+        cell(
+            "code",
+            publish_source() + f"\npublish(spark, aidputils, {safe!r}, base + '/gold', snapshot_id)",
+        )
     return {
         "nbformat": 4,
         "nbformat_minor": 5,

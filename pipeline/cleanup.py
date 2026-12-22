@@ -97,6 +97,10 @@ def inventory(m):
 
 
 def retention(m):
+    if m.state.get("stop_spark") or m.state.get("sending_run") or m.state.get("creating_spark"):
+        raise ValueError("専用 Spark とジョブの状態が未確定です")
+    if m.state.get("copy_probe"):
+        raise ValueError("診断資産の所有と保持・回収を確認してから削除してください")
     if m.state.get("mode") != "aidp_new" or not m.state.get("apply_started"):
         return None
     policy = m.cfg.get("alh_retention")
@@ -109,7 +113,7 @@ def preview(m):
     policy = retention(m)
     ids, files, generated = inventory(m)
     state = m.state
-    assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp", "agent", "catalog_review", "business_schema", "app_binding")}
+    assets = {k: state.get(k) for k in ("workspace", "cluster", "jobs", "pending_run", "notebooks", "notebook_temp", "agent", "catalog_review", "business_schema", "app_binding", "catalog_db", "catalog_trial")}
     plan = {"stack": m.stack, "ids": ids, "objects": files, "assets": assets, "profile": m.cfg["profile"]}
     plan["alh_retention"] = policy
     plan["generated"] = generated
@@ -217,7 +221,7 @@ def destroy(m, approval, stage):
     plan = state.get("deletion", {})
     if (retention(m) != plan.get("alh_retention")
             or any(state.get(k) != plan.get("assets", {}).get(k)
-                   for k in ("catalog_review", "business_schema", "app_binding"))):
+                   for k in ("catalog_review", "business_schema", "app_binding", "catalog_db", "catalog_trial"))):
         raise ValueError("保持方針または対象が変化しました。削除を停止します")
     require_approval(plan.get("approval"), approval)
     if plan["stack"] != m.stack or plan["profile"] != m.cfg["profile"]:

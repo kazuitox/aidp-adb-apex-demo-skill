@@ -48,13 +48,21 @@ sequenceDiagram
     end
     rect rgb(228, 245, 237)
         Note over U,A: ③ データ加工の仕組みを作る（Codex が AIDP の REST API で Notebook を登録・実行）
-        C->>A: Wallet で接続し、業務専用スキーマ・公開処理・APEX ワークスペースを作成
+        C->>A: Wallet で接続し、権限・表構造を一括確認
+        C-->>U: 不足する権限と SQL、影響を提示
+        U->>C: 専用ユーザーと権限差分を承認
+        C->>A: 業務スキーマ・公開処理を作成し、承認した権限だけを付与
+        C->>W: カタログの同期・接続主体・対象表を確認
+        U->>C: 実行内容と費用を確認して承認
+        C->>A: APEX ワークスペースを準備
         C->>W: API で Spark の計算環境を作成
         C->>W: 仕様から生成した Notebook を API で登録
         C->>W: API でジョブを作成・実行
         W->>W: ダミーデータを生成し<br/>Bronze・Silver・Gold に加工
-        W->>A: Spark JDBC で Gold を投入<br/>PL/SQL で業務表に公開
-        W-->>C: ジョブの実行結果
+        W->>A: 外部カタログで Gold を追記
+        W-->>C: 再読取・重複防止の結果
+        C->>W: 専用 Spark を停止し STOPPED を確認
+        C->>A: SQLcl で照合し PL/SQL で業務表に公開
     end
     rect rgb(255, 240, 213)
         Note over U,A: ④ AI Agent を作る（Codex が AIDP の REST API で作成・検証・配備）

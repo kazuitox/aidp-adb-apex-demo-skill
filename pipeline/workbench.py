@@ -1,6 +1,7 @@
 """AIDP data plane 20260430。OCI SDK の署名はこのホストからのみ使用する。"""
 
 import time
+import uuid
 from urllib.parse import quote
 
 
@@ -91,6 +92,27 @@ class Workbench:
         save()
         return ws.get("lifecycleState")
 
+    def tracked_post(self, state, save, label, path, payload):
+        # 再開時も同一の payload と retry token を使い、サービスの有効期間を超えて再送しない。
+        request = state.setdefault(label, dict(token=uuid.uuid4().hex, at=time.time(), path=path, body=payload))
+        if (request["path"] != path or request["body"] != payload
+                or not 0 <= time.time() - request["at"] < 23 * 3600):
+            raise ValueError("再試行期限または対象が不一致です。作成結果を照合してください")
+        save()
+        try:
+            return self.api("POST", path, payload, headers={"opc-retry-token": request["token"]})["key"]
+        except APIError as exc:
+            if exc.status in (400, 401, 403, 404, 422) and not request.get("uncertain"):
+                state.pop(label)
+            else:
+                request["uncertain"] = True
+            save()
+            raise
+        except BaseException:
+            request["uncertain"] = True
+            save()
+            raise
+
     def prepare(self, state, save):
         name = self.cfg["demo_id"]
         ws = self.select("/workspaces", "displayName", name)
@@ -103,16 +125,31 @@ class Workbench:
         self.ws = "/workspaces/" + ws["key"]
         path = self.ws + "/clusters"
         cluster = self.select(path, "displayName", name)
-        if cluster and state.get("cluster") != cluster["key"]:
+        if state.get("creating_spark") or not cluster:
+            if state.get("cluster"):
+                raise ValueError("専用 Compute が見つかりません。再作成しません")
+            key = self.tracked_post(state, save, "creating_spark", path, compute_config(self.cfg))
+            cluster = {"key": key}
+            state.pop("creating_spark")
+            state["owned_spark"] = state["stop_spark"] = key
+        elif state.get("cluster") != cluster["key"]:
             raise ValueError("未登録の同名 Compute を検出しました")
-        if not cluster:
-            cluster = self.api("POST", path, compute_config(self.cfg))
         state["cluster"] = cluster["key"]
         save()
         for _ in range(180):
             info = self.api("GET", path + "/" + cluster["key"])
             if info["state"] in ("ACTIVE", "STOPPED"):
-                # Workbench starts a stopped cluster when a job uses it.
+                if info["state"] == "STOPPED":
+                    # 旧版で同じ専用 Workspace に作成・記録された停止中のキーも対象。
+                    if (info.get("key") != state["cluster"] or info.get("displayName") != name
+                            or state.get("owned_spark", state["cluster"]) != state["cluster"]):
+                        raise ValueError("専用 Compute を確認できません")
+                    state["owned_spark"] = state["cluster"]
+                    state["spark_status"] = "START_REQUESTED"
+                    state["stop_spark"] = cluster["key"]
+                    save()
+                elif info["state"] == "ACTIVE" and not state.get("stop_spark") and not state.get("pending_run"):
+                    raise ValueError("起動元不明の稼働中 Compute は使用・停止しません")
                 return cluster["key"]
             if info["state"] in ("DELETED", "FAILED"):
                 raise RuntimeError(f"Compute は {info['state']} です")
@@ -165,7 +202,7 @@ class Workbench:
         # 同じスナップショットの再実行でも新規ジョブランを開始する。中断時だけ既存ランを追跡。
         name = self.cfg["template"] + "_" + version
         path = "/Workspace/" + name + ".ipynb"
-        if not state.get("pending_run"):
+        if not state.get("pending_run") and not state.get("sending_run"):
             self.upload_notebook(name, path, notebook, state, save)
             jobs = self.ws + "/jobs"
             job = self.select(jobs, "name", name)
@@ -198,13 +235,11 @@ class Workbench:
                 jobs + "/" + job["key"],
                 dict(description, jobClusters=[{"clusterKey": cluster}], tasks=[task]),
             )
-            run = self.api(
-                "POST",
-                self.ws + "/jobRuns",
-                {"jobKey": job["key"], "parameters": []},
-                headers={"opc-retry-token": state["run_token"]},
-            )
-            state["pending_run"] = run["key"]
+        if not state.get("pending_run"):
+            state["pending_run"] = self.tracked_post(
+                state, save, "sending_run", self.ws + "/jobRuns",
+                {"jobKey": state["jobs"][name], "parameters": []})
+            state.pop("sending_run", None)
             save()
         run_id = state["pending_run"]
         for _ in range(180):
@@ -222,3 +257,52 @@ class Workbench:
                 )
             time.sleep(10)
         raise RuntimeError(f"ジョブ {run_id} は処理中です。resume で同じランを再確認します")
+
+    def ensure_stopped(self, state, save):
+        key = state.get("stop_spark")
+        if not key:
+            return
+        if not (key == state.get("cluster") == state.get("owned_spark")
+                and self.ws == "/workspaces/" + state["workspace"]):
+            raise ValueError("専用 Compute の所有情報が一致しません")
+        path = self.ws + "/clusters/" + quote(key, safe="")
+        sent = False
+        for _ in range(60):
+            info = self.api("GET", path)
+            if info.get("key") != key or info.get("displayName") != self.cfg["demo_id"]:
+                raise ValueError("停止対象のキー・名前が不一致です")
+            if info["state"] == "STOPPED":
+                state.pop("stop_spark")
+                state["spark_status"] = "STOPPED"
+                save()
+                return
+            if info["state"] == "ACTIVE" and not sent:
+                self.api("POST", path + "/actions/stop")
+                sent = True
+            time.sleep(10)
+        raise TimeoutError("専用 Spark の停止未確認。課金継続の可能性があります")
+
+
+def execute_notebook(wb, notebook, version, state, save):
+    if state.get("workspace"):
+        wb.ws = "/workspaces/" + state["workspace"]
+    if state.get("stop_spark") and (state.get("successful_run") or
+            not any(state.get(k) for k in ("pending_run", "sending_run"))):
+        wb.ensure_stopped(state, save)
+        if not state.get("successful_run"):
+            raise RuntimeError("停止を確認しました。再実行は原因確認後に run で開始してください")
+    if state.get("successful_run"):
+        return state["successful_run"]
+    try:
+        if state.get("pending_run") or state.get("sending_run"):
+            cluster = state["cluster"]
+        else:
+            cluster = wb.prepare(state, save)
+        result = wb.submit(notebook, cluster, version, state, save)
+        state["successful_run"] = result
+        save()
+        return result
+    finally:
+        # 処理継続中のランは resume で終端まで追跡する。
+        if state.get("successful_run") or not (state.get("pending_run") or state.get("sending_run")):
+            wb.ensure_stopped(state, save)

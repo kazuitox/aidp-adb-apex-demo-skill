@@ -34,7 +34,7 @@ $aidp-demo 標準の練習を始めてください。契約更新の要件例を
 | 新規作成するもの | 現在の構成案 |
 | --- | --- |
 | Resource Manager | 1デモにつき専用スタック1件。Terraform で以下の基盤を管理 |
-| AIDP | 既定ワークスペース、Spark ドライバーとワーカー各1台（各1 OCPU・16 GB、アイドル30分で停止）、Notebook、ジョブ |
+| AIDP | 既定ワークスペース、Spark ドライバーとワーカー各1台（各1 OCPU・16 GB、専用 Spark は処理後に停止確認、アイドル上限30分）、Notebook、ジョブ |
 | Object Storage | 非公開バケット1個。原本と Bronze・Silver・Gold を保存 |
 | ADB・APEX | 通常は 2 ECPU・20 GB・自動拡張なし。AIDP の AI 機能用 Lakehouse は 2 ECPU・1 TB・CPU 自動拡張ありを想定。解析スキーマ、実テーブル、APEX ワークスペースとアプリ |
 
@@ -106,10 +106,10 @@ flowchart TB
   O <-->|原本・Bronze・Silver・Gold| S
   subgraph DB[Autonomous AI Lakehouse 1台]
     M[AI 管理領域・ベクトル]
-    B[業務専用 AIDP_DEMO] -->|PL/SQL 公開| G[Gold・業務表・履歴]
+    B[投入専用ユーザー → 所有者のステージ表] -->|PL/SQL 公開| G[Gold・業務表・履歴]
     G --> P[同じ DB の APEX]
   end
-  S -->|JDBC 検証後にステージング| B
+  S -->|外部カタログで追記| B
   A -->|AI 機能| M
   A -.->|検証済みの外部カタログで参照| G
 ```
@@ -117,6 +117,19 @@ flowchart TB
 Agent を伴わない AIDP の AI 機能は環境 JSON で `"aidp_ai": true` を指定します。これは基盤の選択です。RAG の索引やデータ連携は案件別に設計します。ADB 側だけの AI 利用では自動で有効にしません。
 
 作成後に `python demo.py inspect-catalog --env "$ENV" --spec "$SPEC"` で既存カタログを調べます。読取、書込、SQL Tool の判定は独立です。保持方針が未定なら共用 ALH の削除を停止します。[接続・費用・保持の手順](docs/lakehouse.md)を確認してください。
+
+### Spark を起動する前に確認すること
+
+新規 AI デモでは、同じ ALH に **外部カタログから Gold を追記し、DB 側で検証・公開**する方式を先に提案します。通常の練習と既存の JDBC 案件は従来のままです。
+
+|順序|操作|
+|---|---|
+|1. 接続と権限|作成後に `verify-db`、`inspect-catalog`、`catalog-setup`。Spark を起動せず、接続先・直接権限・ロール・クォータ・不足 SQL をまとめて確認|
+|2. 利用者が承認|DWROLE と共有ディレクトリの影響を確認し、承認した差分だけ適用。既存カタログを安全に使えなければ専用接続を準備|
+|3. 1ジョブで確認|既知行の読取、ステージ追記、再読取、同じ入力の SKIP を確認し、専用 Spark を停止|
+|4. ALH 内で公開|SQLcl と Python で照合後、PL/SQL が受領履歴と公開表を更新。APEX は公開結果を参照|
+
+[設定例と診断・復旧手順](docs/catalog-loading.md)に従って投入方式を明示してください。別環境で外部カタログの少量追記まで成功しています。新しい自動処理全体は実機未検証です。利用者発行 PAR は別承認の障害調査だけに使います。
 
 ### AIDP AI Agent を選んだ場合
 
@@ -216,7 +229,7 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 | 工程 | Codex がどこに、何を依頼するか |
 | --- | --- |
 | ② OCI 基盤 | OCI の Terraform 実行サービス「Resource Manager」に構成ファイルを登録します。承認後、専用スタック1件で AIDP、既定 Workspace、Object Storage のバケットを作成します。AIDP が ALH を1台自動作成し、AI・業務データ・Gold・APEX で共用します。 |
-| ③ Notebook とジョブ | Codex がデモ仕様から Notebook を生成し、AIDP の REST API を呼び出して Spark の計算環境を作成し、Notebook を登録します。続いてジョブを登録・起動すると、AIDP がデータを加工し、Gold を Spark JDBC で共用 ALH の業務専用スキーマに直接書き込みます。 |
+| ③ Notebook とジョブ | Codex がデモ仕様から Notebook を生成し、AIDP の REST API を呼び出して Spark の計算環境を作成し、Notebook を登録します。続いてジョブを登録・起動すると、AIDP がデータを加工し、外部カタログで Gold を共用 ALH に追記し、停止確認後に DB で公開します。 |
 | ④ AI Agent | Agent を採用した場合は、Codex が AIDP の REST API で専用の計算環境と Agent を作成します。処理フローの検証に成功すると、Agent を配備して呼び出し先 URL を取得します。 |
 | ⑤ APEX 画面 | Codex が PC 上の Oracle のコマンドラインツール「SQLcl」でアプリを検証し、③で同じ ALH に準備した APEX ワークスペースに取り込みます。ブラウザーでログインして件数と明細を確認します。 |
 
@@ -224,7 +237,7 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 
 [図を大きく開く](docs/images/lifecycle.svg) · [構築の承認手順](#作成を承認する) · [中断時の再開方法](#中断したとき) · [削除の手順](#デモ終了後に環境を削除する)
 
-②では**スタック作成と基盤構築を別々に承認**します。この図は新規 AI デモの構築例です。Spark の mTLS 接続と Agent の業務データ参照は対象環境で検証します。AI を使わない練習デモでは Terraform が通常の ADB を作成し、④を省き、⑤で ADB のデータを参照する画面を配備します。APEX から Agent を呼び出す機能とテスト質問による回答確認は、案件ごとに実装・検証します。
+②では**スタック作成と基盤構築を別々に承認**します。この図は新規 AI デモの構築例です。外部カタログの接続権限と Agent の業務データ参照は対象環境で検証します。AI を使わない練習デモでは Terraform が通常の ADB を作成し、④を省き、⑤で ADB のデータを参照する画面を配備します。APEX から Agent を呼び出す機能とテスト質問による回答確認は、案件ごとに実装・検証します。
 
 初回に Credential Store の登録などが必要な場合は、Codex が作業を一時停止して操作と再開方法を案内します。
 
@@ -244,11 +257,13 @@ $aidp-demo 契約更新リスク管理を OCI に構築したいです。
 | 段階 | 利用者が確認すること | 承認後の処理 |
 | --- | --- | --- |
 | 1. スタック作成 | リージョン、コンパートメント、デモ名、State を取得できる人 | 専用スタックを作成し、Terraform Plan を取得 |
-| 2. 基盤構築 | リソース名、最小構成の仕様、課金範囲、計算環境、APEX、パスワードの保存先 | 承認した計画で基盤を作成し、デモを実行 |
+| 2. 基盤構築 | リソース名、最小構成の仕様、課金範囲、計算環境、APEX、パスワードの保存先 | 承認した計画で基盤を作成 |
 
 > **承認前の確認**　OCI Vault は使用しません。新規 DB では Terraform がデモごとに ADB の ADMIN パスワードを生成し、Resource Manager の Terraform State に保存します。スタックや過去のジョブの State を取得できる人はパスワードを読み取れます。接続条件を満たせば DB 管理者として操作できます。両段階の「認証情報の注意」を確認し、State を共有しないでください。
 
-新規 DB の初回の `run` で解析スキーマ `AIDP_DEMO` と APEX 閲覧者 `DEMO_VIEWER` のパスワードを別々に生成し、PC の OS 資格情報ストアに保存します。値はチャットや環境ファイルに記載しません。[資格情報の確認方法](docs/operations.md#資格情報の確認と再開)
+新規 AI デモの外部カタログ経路では、基盤構築後に `catalog-setup` の差分と `run` の実行を別々に承認します。投入・参照・APEX 解析用の資格情報は専用ユーザー作成時に、閲覧者の資格情報は初回実行時に OS 資格情報ストアに保存します。
+
+従来の JDBC 経路では初回の `run` で解析スキーマ `AIDP_DEMO` と APEX 閲覧者 `DEMO_VIEWER` のパスワードを別々に生成し、PC の OS 資格情報ストアに保存します。値はチャットや環境ファイルに記載しません。[資格情報の確認方法](docs/operations.md#資格情報の確認と再開)
 
 原則として AIDP、ADB、非公開バケットを新規作成します。再実行時は同じデモ環境を使います。既存資産の利用を指定された場合は対象を確認します。CLI は既存スタックを自動で取り込みません。
 
@@ -316,7 +331,7 @@ python demo.py run --env env/oci.local.json --scenario baseline --spec /tmp/rene
 APEX の画面検証が完了すると、次の4枚を画像付きの HTML ファイルにまとめます。
 
 1. **デモシナリオ**で、誰が何を判断するかと今回の件数を紹介します。
-2. **環境構成図**で、リージョン、計算環境、ストレージ、ADB、APEX と JDBC の接続経路を示します。
+2. **環境構成図**で、リージョン、計算環境、ストレージ、ADB、APEX と選択した投入経路を示します。
 3. **データの流れ**で、合成データや公開 CSV を原本から Gold、ADB、画面まで追います。
 4. **APEX の実画面**で、検証時のスクリーンショットと操作の順番を示します。
 
@@ -386,6 +401,6 @@ python demo.py destroy --env env/oci.local.json --approve DELETE_CODE
 |Gold|判定ルールで絞り、対象別の指標と根拠を Parquet で保存|
 |ADB・APEX|Spark JDBC で DEMO_STAGE に書き込み、件数と指標を照合。集計・根拠・受領記録を一括で置換し、APEX から実テーブルを参照|
 
-AIDP のドライバーから `raw.githubusercontent.com:443` への DNS・HTTPS、バケットの読書き、ドライバーとワーカーから ADB への JDBC/TLS が必要です。ADB にバケット読取権限を付ける必要はありません。
+練習用の JDBC 経路では AIDP のドライバーから `raw.githubusercontent.com:443` への DNS・HTTPS、バケットの読書き、ドライバーとワーカーから ADB への JDBC/TLS が必要です。ADB にバケット読取権限を付ける必要はありません。
 
 </details>

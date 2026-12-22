@@ -69,7 +69,15 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         release = ".".join(version.split(".")[:2])
         if release not in ("26.1", "26.2"):
             raise RuntimeError(f"対象 APEX {version} 用のエクスポートが必要です。対応版は 26.1 / 26.2")
-        ensure_business_user(c, cfg, loader_pass)
+        shared = cfg.get("_catalog_stage")
+        if not shared:
+            ensure_business_user(c, cfg, loader_pass)
+        else:
+            state, save = cfg["_schema_record"]
+            old = state["catalog_db"].get("workspace")
+            current = scalar(c, "select max(workspace_id) from apex_workspaces where workspace='AIDP_DEMO'")
+            if current != old:
+                raise ValueError("未登録の Workspace を流用できません")
         if not scalar(c, "select count(*) from apex_workspaces where workspace='AIDP_DEMO'"):
             c.execute(
                 "begin apex_instance_admin.add_workspace(p_workspace=>'AIDP_DEMO',p_primary_schema=>'AIDP_DEMO'); end;"
@@ -77,7 +85,7 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         wid = scalar(c, "select workspace_id from apex_workspaces where workspace='AIDP_DEMO'")
         if cfg.get("_schema_record"):
             state, save = cfg["_schema_record"]
-            state["business_schema"]["workspace"] = wid
+            state["catalog_db" if shared else "business_schema"]["workspace"] = wid
             save()
         c.callproc("apex_util.set_security_group_id", [wid])
         if (
@@ -94,6 +102,8 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
                 pw=viewer_pass,
             )
         admin.commit()
+    if shared:
+        return release, wid
     with oracledb.connect(user="AIDP_DEMO", password=loader_pass, **connection(cfg)) as conn:
         c = conn.cursor()
         if scalar(c, "select sys_context('USERENV','CURRENT_SCHEMA') from dual") != "AIDP_DEMO":

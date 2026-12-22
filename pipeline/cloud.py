@@ -6,11 +6,11 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
-from . import agent, passwords, lakehouse, oracle, publish, wallet
+from . import agent, catalog, catalog_db, passwords, lakehouse, oracle, publish, wallet
 from .resource_manager import inspect_state, KINDS, TF_KEYS, kinds, Manager, bundle, config_hash, fingerprint, require_approval
 from .slides import write_slides
 from .spec import ROOT, adapter, digest, read, snapshot_id
-from .workbench import Workbench, compute_config
+from .workbench import Workbench, compute_config, execute_notebook
 
 CONFIG_KEYS = (*TF_KEYS, "profile")
 ADDRESSES = {kind + ".demo" for kind in KINDS} | {"random_password.admin"}
@@ -29,6 +29,7 @@ COST = (
     "Object Storage の保管・リクエスト・転送。契約単価と起動時間で変動します。"
 )
 GUIDE = {
+    "DB公開": "SQLcl の照合、バッチ受領記録と公開 PL/SQL を確認。resume で同じバッチを照合します。",
     "カタログ確認": "対象 ALH と外部カタログの対応、権限、同期、各経路を確認してください。",
     "Wallet": "SINGLE Wallet 生成権限、端末の資格情報ストア、保存先権限を確認してください。秘密値を共有しないでください。",
     "DB検証": "db_checks で ADMIN、TCPS/LOW、Python、SQLcl、APEX 権限と管理画面を個別に確認してください。",
@@ -96,6 +97,9 @@ def agent_summary(cfg):
         return {"課金範囲": COST}
     return {
         **lakehouse.terms(cfg),
+        "Gold 投入候補": ("外部カタログを優先。専用ユーザーの DWROLE と共有 DATA_PUMP_DIR を別承認。"
+                      "Spark ジョブ後に専用 Compute を停止し、ALH 内で公開" if lakehouse.mode(cfg) == "aidp_new"
+                      else "既存 DB は読取のみ。事前作成 DW は JDBC"),
         "AI Agent": cfg.get("agent_plan"),
         "課金範囲": COST + "AI Compute、Generative AI 推論、Embedding、Rerank、ツールは利用分を追加。",
     }
@@ -243,8 +247,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
             "aidp_endpoint",
             "shape",
             "spark_version",
-            "credential_name",
-            "credential_key",
+            *(() if catalog.selected(cfg) or state.get("action") == "verify-db" else ("credential_name", "credential_key")),
         ),
     )
     url = urlsplit(cfg["aidp_endpoint"])
@@ -278,6 +281,9 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     if method == "aidp_new":
         lakehouse.check_shared(state, infra)
     cfg.pop("_client_connect", None)
+    cfg.pop("_catalog_stage", None)
+    if catalog.selected(cfg) and method != "aidp_new" and state.get("action") == "run":
+        raise ValueError("カタログ投入は新規共用 ALH に限定します")
     if getattr(adb, "is_mtls_connection_required", False):
         done()
         stage("Wallet")
@@ -304,11 +310,22 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
             done()
         if method == "existing" or state.get("action") == "verify-db":
             return {"検証": checks, "業務書込": False, "実測": state.get("observed_db")}
+    version = snapshot_id(spec, scenario)
+    use_catalog = catalog.selected(cfg)
     if method in ("aidp_new", "terraform_dw"):
         stage("Spark経路")
-        publish.check_routes(state["catalog_review"])
+        if use_catalog:
+            import oracledb
+            with oracledb.connect(user="ADMIN", password=admin, **oracle.connection(cfg)) as db_conn:
+                plan = catalog_db.inspect(db_conn.cursor(), cfg, state)
+            if plan["構築"] or any(plan["投入"].get(k) for k in ("不足", "未確認", "要調査")):
+                raise ValueError("catalog-setup で権限・構造を一括確認してください")
+            cfg["_catalog_stage"] = catalog.target(cfg, state, state["catalog_review"], version)
+        elif state.get("catalog_db"):
+            raise ValueError("専用カタログ環境は JDBC に自動移行しません")
+        publish.check_routes(state["catalog_review"], cfg.get("_catalog_stage"))
         done()
-    if "_client_connect" in cfg:
+    if "_client_connect" in cfg and not use_catalog:
         stage("Spark経路")
         cfg["dsn"] = publish.spark_target(cfg, adb)
         done()
@@ -321,16 +338,14 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     release, wid = business.prepare_database(cfg, admin, loader, viewer)
     cfg.pop("_schema_record", None)
     done()
-    version = snapshot_id(spec, scenario)
     wb = Workbench(cfg, infra["aidp"], signer)
     stage("転送認証")
-    if not wb.select("/credentials", "displayName", cfg["credential_name"]):
+    if not use_catalog and not wb.select("/credentials", "displayName", cfg["credential_name"]):
         raise ValueError(
             f"OS 資格情報ストアのサービス名は {passwords.service(state)} です。Credential Store に {cfg['credential_name']} がありません。キーは {cfg['credential_key']} です"
         )
     done()
-    stage("計算環境")
-    cluster = wb.prepare(state, save)
+    stage("計算環境")  # Alloy の起動前確認
     done()
     stage("ノートブック")
     state.setdefault("run_token", uuid.uuid4().hex)
@@ -340,7 +355,26 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     save()
     notebook = business.render(cfg, version, scenario, spec)
     persist(folder / (spec["template"] + ".ipynb"), notebook)
-    run_id = wb.submit(notebook, cluster, version, state, save)
+    if state.get("spark_failed"):
+        raise RuntimeError("前回の失敗原因を確認後、run で再承認してください")
+    try:
+        run_id = execute_notebook(wb, notebook, version, state, save)
+    except BaseException:
+        if not any(state.get(k) for k in ("pending_run", "creating_spark", "sending_run", "successful_run", "stop_spark")):
+            state["spark_failed"] = True
+            save()
+        raise
+    if use_catalog:
+        stage("DB公開")
+        target = cfg["_catalog_stage"]
+        from datetime import datetime, timezone
+        state["catalog_trial"] = dict(target["scope"], batch=target["batch"], run=run_id,
+            checked_on=datetime.now(timezone.utc).isoformat(), checks=["read", "append", "reread", "skip"])
+        save()
+        catalog_db.publish(cfg, admin, catalog_db.names(cfg)[0], target["batch"], version,
+                           business.expected(spec, scenario))
+        state["catalog_trial"]["published"] = True
+        save()
     done()
     agent_result = None
     if cfg.get("agent_plan"):
@@ -370,6 +404,8 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         "showcase": spec["showcase"],
         "verified": "ADB 件数・根拠ID・APEX メタデータ照合済み。画面表示は未確認",
     }
+    if use_catalog:
+        report["transfer"] = "外部カタログ"
     if agent_result:
         report["agent"] = agent_result
     stage("画面検証")
@@ -395,6 +431,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     )
     done()
     persist(folder / ("result-" + state["run_token"] + ".json"), report)
+    state.pop("successful_run", None)
     state.pop("pending_run", None)
     state.pop("run_token", None)
     return report
@@ -403,6 +440,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
 def execute(args, spec):
     cfg = read(args.env)
     cfg.pop("_schema_record", None)
+    cfg.pop("_catalog_stage", None)
     name = cfg.get("demo_id") or "unconfigured"
     if not re.fullmatch(r"[a-z][a-z0-9]{3,11}", name) or cfg["platform"] not in ("oci", "alloy"):
         raise ValueError("環境名または demo_id が不正です")
@@ -431,6 +469,13 @@ def execute(args, spec):
                 state["completed"].append(state["stage"])
             save()
 
+        if args.action in ("catalog-setup", "load-history", "probe-copy", "cleanup-copy", "recover-copy", "stop-spark"):
+            from .catalog_ops import operate
+            try:
+                return operate(args, cfg, state, save)
+            except Exception as exc:
+                message = str(exc) if type(exc) is ValueError and args.action not in ("probe-copy", "cleanup-copy", "recover-copy") else type(exc).__name__
+                raise SystemExit("診断・準備を停止しました。対象・権限・進捗を確認してください " + message) from None
         if args.action in ("inspect-ai", "inspect-catalog"):
             if (state.get("mode") not in ("aidp_new", "existing", "terraform_dw")
                     or state.get("target") != [cfg[k] for k in ("region", "compartment_id", "namespace", "demo_id")]
@@ -474,6 +519,10 @@ def execute(args, spec):
         action = args.action
         if action in ("destroy", "destroy-plan") and state.get("agent", {}).get("pending"):
             raise ValueError("AI 作成結果が未確定です。元の run を resume して照合してください")
+        if any(state.get(k) for k in ("stop_spark", "creating_spark", "sending_run")) and action != "resume":
+            raise ValueError("専用 Spark の停止未確認。resume または stop-spark で確認してください")
+        if state.get("copy_probe", {}).get("pending"):
+            raise ValueError("診断 PAR の失効を recover-copy で確認してください")
         scenario = args.scenario
         if action == "run" and state.get("mode") in ("aidp_new", "terraform_dw") and state.get("resource_ids"):
             if state.get("pending_run") or state.get("cleanup_started") or state.get("orm_job"):
@@ -487,7 +536,9 @@ def execute(args, spec):
                         "承認済み AI 構成": state.get("approved_agent"), "Spark": state.get("approved_compute"),
                         "共用 DB": state.get("db_link", {}).get("adb"), "経路確認": state.get("catalog_review"),
                         "追加実行": "SINGLE Wallet・DB 認証、スキーマと APEX、Spark、採用時のみ AI Compute・Agent 配備・推論費用",
-                        "シナリオ": scenario, "Spark 経路": cfg.get("spark_mtls", {}).get("mode", "未指定")}
+                        "シナリオ": scenario, "Spark 経路": cfg.get("spark_routes", {}).get("write", {}).get("kind", "JDBC"),
+                        "カタログ公開": ("既知行・追記・再読取・SKIP、SQLcl 照合、ADMIN で専用公開処理を実行"
+                                      if catalog.selected(cfg) else None)}
             check = state.get("run_approval", {})
             require_approval(check.get("code"), args.approve)
             if signature != check["signature"]:
@@ -528,6 +579,8 @@ def execute(args, spec):
                 state.pop("deletion", None)
             if action not in ("destroy-plan", "destroy") and state.get("pending_run"):
                 raise ValueError("前回のランを resume で照合してください")
+            if action == "run":
+                state.pop("spark_failed", None)
             state.update(
                 action=action,
                 scenario=scenario,
@@ -634,6 +687,10 @@ def execute(args, spec):
                     "Codex が対象環境の公式資料と doctor の読み取り結果を照合し、該当工程の方式・根拠・日付を確認します。"
                 )
             save()
+            if state.get("sending_run") or state.get("creating_spark"):
+                raise SystemExit("作成応答未確定。課金継続の可能性があります。resume で同じ要求を照合してください") from None
+            if state.get("stop_spark"):
+                raise SystemExit("Spark 停止未確認。課金継続の可能性があります。resume でランを照合し、停止を確認してください") from None
             if (step in ("Spark経路", "カタログ確認") or isinstance(exc, TimeoutError)
                     or (step == "基盤作成" and not state.get("recovery_required") and "resume" in safe_error)):
                 raise SystemExit("検証・監視を保留しています。再作成しません。\n" + json.dumps(state["pause"], ensure_ascii=False, indent=2))

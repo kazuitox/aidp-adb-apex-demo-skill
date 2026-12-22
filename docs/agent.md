@@ -1,6 +1,6 @@
 # AIDP AI Agent の構築と削除
 
-[共用 ALH](lakehouse.md) の AI 管理領域と業務スキーマを分けます。SQL Tool には確認した公開ビューだけを許可します。`inspect-catalog` で同期と権限を照合し、Spark の読取・書込と SQL Tool の回答を独立して検証します。権限不足なら同じ DB の専用カタログを提案します。
+[共用 ALH](lakehouse.md) の AI 管理領域と業務スキーマを分けます。SQL Tool には確認した公開表・ビューの読取だけを許可します。[外部カタログ投入](catalog-loading.md)では Reader の接続を使い、LOAD のカタログ・資格情報は使いません。`inspect-catalog` で同期と権限を照合し、Spark の読取・書込と SQL Tool の回答を独立して検証します。権限不足なら同じ DB の専用カタログを提案します。
 
 [選定表](../.agents/skills/aidp-demo/references/ai-selection.md)で AIDP Agent Flows を選んだ案件向けです。Codex が CANVAS の処理図を設計し、利用者と質問、根拠、回答例、送信先を確認します。例として「契約更新の優先順位を教えて」に対し、対象企業の利用率と未解決件数を読み、根拠付きで回答する流れを考えます。前週比較には前週のデータも必要です。
 

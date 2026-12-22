@@ -45,6 +45,7 @@ def write_slides(path, spec, scenario, report, *, environment=None, screenshot=N
         database, compute, apex = "業務テーブル", "Spark", "APEX"
         caption = "画面例 ｜ ローカルの Spark・SQLite 検証結果"
     values = {
+        "transfer": report.get("transfer", "Spark JDBC"),
         "input_method": ("AIDP 内で合意した規模のテストデータを生成し" if "data_plan" in spec
                          else "AIDP が Oracle GitHub から直接 CSV を取得し"),
         "scope": scope, "database": database, "compute": compute, "apex": apex, "caption": caption,
