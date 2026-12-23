@@ -179,3 +179,18 @@ def remove(wb, record):
         if item and item["state"] != "DELETED":
             check(item, key=record["compute"], type="AI_COMPUTE", displayName=name + "-compute")
             delete(path, "state")
+
+
+def check_invocation(step, attempts):
+    """案件側で正規化した読取応答を検証。実 API の自動再送はしない。"""
+    from .evidence import tool_status
+
+    limit = 2 if step.get("read_only") is True else 1
+    status = "証跡なし"
+    count = 0
+    for reply in attempts[:limit]:
+        count += 1
+        status = tool_status(reply, step["id"], step["tool"], step["value"])
+        if status != "通信障害" or reply.get("http") not in (None, 429, 502, 503, 504):
+            break
+    return status, count

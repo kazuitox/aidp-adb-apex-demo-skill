@@ -1,0 +1,370 @@
+{
+  "version": "v2",
+  "design": {
+    "goal": "展示会向け試作品の出荷条件を決める",
+    "finding": "黒字でも入金前に材料費が不足する",
+    "sources": [
+      "見積",
+      "支払予定",
+      "試験枠",
+      "商談記録"
+    ],
+    "relations": "案件キーで見積と出金・入金日を結合し試験枠と照合",
+    "counterexample": "入金を前倒しすれば不足は解消。試験枠は変わらない",
+    "evidence": [
+      "見積@2",
+      "支払予定@1",
+      "商談記録@1"
+    ],
+    "screen": "粗利、資金不足、未合意事項、保存した判断の根拠",
+    "fixed": "指定案件と比較例。粗利は売上から原価を控除",
+    "choice": "注意点の説明と交渉案"
+  },
+  "available": [
+    "見積",
+    "支払予定",
+    "試験枠",
+    "商談記録"
+  ],
+  "as_of": "2030-03-01",
+  "original": {
+    "payment": "2030-03-15"
+  },
+  "worker": false,
+  "writers": [
+    "reviewer"
+  ],
+  "inputs": {
+    "cost": 60,
+    "sales": 100,
+    "cash": 30,
+    "due": "2030-03-10",
+    "restriction": 12,
+    "purchase": 9,
+    "planned": "2030-03-20",
+    "next_test": "2030-03-30",
+    "reserved": true
+  },
+  "roles": {
+    "cost": {
+      "purpose": "採算",
+      "source": "見積",
+      "when": "提案時",
+      "permission": "公開ビュー参照",
+      "failure": "保留",
+      "output": "粗利",
+      "limit": 15,
+      "required": true,
+      "needs": [],
+      "fields": [
+        "margin"
+      ]
+    },
+    "funds": {
+      "purpose": "支払可否",
+      "source": "支払予定",
+      "when": "提案時",
+      "permission": "公開ビュー参照",
+      "failure": "保留",
+      "output": "不足額",
+      "limit": 15,
+      "required": true,
+      "needs": [],
+      "fields": [
+        "shortage"
+      ]
+    }
+  },
+  "routes": {
+    "platform": {
+      "actor": "構築者",
+      "target": "platform",
+      "method": "GET",
+      "auth": "署名鍵",
+      "grant": "参照",
+      "store": "OS保管",
+      "check": "対象一致",
+      "required": false
+    },
+    "workspace": {
+      "actor": "構築者",
+      "target": "workspace",
+      "method": "GET",
+      "auth": "署名鍵",
+      "grant": "参照",
+      "store": "OS保管",
+      "check": "対象一致",
+      "required": false
+    },
+    "agent": {
+      "actor": "構築者",
+      "target": "agent",
+      "method": "GET",
+      "auth": "署名鍵",
+      "grant": "参照",
+      "store": "OS保管",
+      "check": "対象一致",
+      "required": false
+    },
+    "deployment": {
+      "actor": "構築者",
+      "target": "deployment",
+      "method": "GET",
+      "auth": "署名鍵",
+      "grant": "参照",
+      "store": "OS保管",
+      "check": "対象一致",
+      "required": false
+    },
+    "chat": {
+      "actor": "DB実行者",
+      "target": "chat",
+      "method": "POST",
+      "auth": "署名鍵",
+      "grant": "呼出し",
+      "store": "DB Credential",
+      "check": "既知行の値",
+      "required": true
+    },
+    "tool": {
+      "actor": "Agent読取者",
+      "target": "tool",
+      "method": "SELECT",
+      "auth": "専用読取接続",
+      "grant": "公開ビュー参照",
+      "store": "外部カタログ",
+      "check": "既知行の値",
+      "required": true
+    },
+    "apex": {
+      "actor": "実演者",
+      "target": "apex",
+      "method": "POST",
+      "auth": "アプリ認証",
+      "grant": "質問",
+      "store": "APEX",
+      "check": "既知行の値",
+      "required": true
+    },
+    "generation": {
+      "actor": "DB実行者",
+      "target": "generation",
+      "method": "POST",
+      "auth": "Resource Principal",
+      "grant": "呼出し",
+      "store": "なし",
+      "check": "既知行の値",
+      "required": true
+    },
+    "runtime_get": {
+      "actor": "DB実行者",
+      "target": "deployment",
+      "method": "GET",
+      "auth": "署名鍵",
+      "grant": "参照",
+      "store": "DB Credential",
+      "check": "既知行の値",
+      "required": false
+    }
+  },
+  "scope": {
+    "case": "sample",
+    "role": "reader",
+    "version": 1
+  },
+  "documents": {
+    "1": {
+      "case": "sample",
+      "version": 1,
+      "readers": [
+        "reader"
+      ],
+      "date": "2030-02-20",
+      "text": "前払いに賛同、金額未定",
+      "evidence": "商談記録@1"
+    }
+  },
+  "variants": {
+    "base": "要交渉",
+    "early": "資金確保",
+    "late": "資金不足"
+  },
+  "target": 10,
+  "conditions": {
+    "model": "模擬",
+    "level": "なし",
+    "concurrency": 1,
+    "questions": "v2",
+    "reset": "開始時のみ"
+  },
+  "resources": [
+    "1スタック",
+    "AIDP",
+    "共用ALH",
+    "APEX"
+  ],
+  "steps": [
+    {
+      "id": "find",
+      "question": "展示会向けの試作で要注意の案件は？",
+      "expect": [
+        "試作B"
+      ],
+      "tool": "lookup",
+      "value": "試作B",
+      "read_only": true
+    },
+    {
+      "id": "check",
+      "question": "購入希望時に制限は何カ月残る？",
+      "expect": [
+        "3カ月"
+      ],
+      "calculate": {
+        "remaining": 3
+      }
+    },
+    {
+      "id": "compare",
+      "question": "類似例で合意できた範囲は？",
+      "expect": [
+        "金額未定"
+      ],
+      "rag": true
+    },
+    {
+      "id": "compute",
+      "question": "当初の粗利と資金不足は？",
+      "expect": [
+        "粗利40",
+        "不足30"
+      ],
+      "calculate": {
+        "margin": 40,
+        "shortage": 30
+      }
+    },
+    {
+      "id": "change",
+      "question": "許容を30日とし、前払いを提案して",
+      "expect": [
+        "30日"
+      ],
+      "change": {
+        "op": "set",
+        "area": "criteria",
+        "values": {
+          "days": 30
+        }
+      }
+    },
+    {
+      "id": "counter",
+      "question": "先方は前払いに賛同。金額は未定です",
+      "expect": [
+        "金額未定"
+      ],
+      "change": {
+        "op": "set",
+        "area": "counter",
+        "values": {
+          "prepaid": true,
+          "amount": null
+        }
+      },
+      "state": {
+        "criteria": {
+          "days": 30
+        }
+      }
+    },
+    {
+      "id": "again",
+      "question": "仮に全額を前日に入金すると当初案とどう違う？",
+      "expect": [
+        "粗利40",
+        "不足0"
+      ],
+      "change": {
+        "op": "set",
+        "area": "current",
+        "values": {
+          "payment": "2030-03-09"
+        }
+      },
+      "calculate": {
+        "margin": 40,
+        "shortage": 0
+      },
+      "state": {
+        "criteria": {
+          "days": 30
+        }
+      }
+    },
+    {
+      "id": "propose",
+      "question": "現在の仮定で交渉案と未合意事項をまとめて",
+      "expect": [
+        "全額前払い",
+        "金額未定",
+        "30日"
+      ],
+      "propose": true,
+      "roles": [
+        "cost",
+        "funds"
+      ],
+      "state": {
+        "criteria": {
+          "days": 30
+        },
+        "counter": {
+          "prepaid": true,
+          "amount": null
+        }
+      },
+      "fact_checks": {
+        "margin": "粗利{}",
+        "shortage": "不足{}"
+      }
+    },
+    {
+      "id": "save",
+      "question": "内容と根拠を確認し、承認して保存。履歴から再照会",
+      "expect": [
+        "全額前払い",
+        "金額未定"
+      ],
+      "save": true
+    }
+  ],
+  "calculator": "trial",
+  "formats": {
+    "remaining": "{}カ月",
+    "margin": "粗利{}",
+    "shortage": "不足{}"
+  },
+  "release": {
+    "old": {
+      "app": 101,
+      "alias": "first",
+      "version": "v1",
+      "job": "j1",
+      "queue": "q1",
+      "records": "r1",
+      "shared": [
+        "Gold"
+      ]
+    },
+    "new": {
+      "app": 102,
+      "alias": "second",
+      "job": "j2",
+      "queue": "q2",
+      "records": "r2",
+      "expected_app": 101,
+      "expected_version": "v1"
+    }
+  }
+}

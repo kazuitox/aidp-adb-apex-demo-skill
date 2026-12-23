@@ -328,6 +328,21 @@ python demo.py run --env env/oci.local.json --scenario baseline --spec /tmp/rene
 
 ## デモの説明用 HTML スライド
 
+### 質問から承認・保存までを練習する
+
+「試作品の出荷条件を決めるデモを作りたい。入金日を変えて試算し、担当者が承認した提案だけを保存して、根拠を再表示したい」と伝えてください。以下は架空の案件で9手順を再生する例です。OCI の認証や実際の書き込みは不要です。
+
+```sh
+CASE=examples/rehearsal
+python demo.py rehearse --spec "$CASE/plan.json" --mock "$CASE/mock.json" \
+  --output ./rehearsal-preview --include guide business engineering report history
+```
+
+新規フォルダの `index.html` を開きます。再実行時は別の出力先を指定するか、`--output` を省きます。模擬承認の結果はその場で照合し、終了時に破棄します。[失敗例と検証範囲](docs/verification.md#実演の模擬試験)・[接続と回答の確認](docs/agent.md#実演時の経路と回答)
+
+### 標準の4枚
+
+
 APEX の画面検証が完了すると、次の4枚を画像付きの HTML ファイルにまとめます。
 
 1. **デモシナリオ**で、誰が何を判断するかと今回の件数を紹介します。

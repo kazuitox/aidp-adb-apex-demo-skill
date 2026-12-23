@@ -1,0 +1,11 @@
+{
+  "actor": "viewer",
+  "session": "two",
+  "http": {
+    "platform": 200,
+    "agent": 404,
+    "generation": 200,
+    "chat": 404
+  },
+  "responses": {}
+}

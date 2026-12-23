@@ -74,3 +74,16 @@ CLI は進捗をリポジトリ外に保存します。例として専用 AIDP �
 スタック削除確認後、承認されたデモ専用の OS 資格情報だけを消去します。失敗時は同じ端末で再開します。対象外は既存の IAM・ネットワーク、他のスタック、端末の進捗や画面画像です。進捗は削除確認が終わるまで同じ `--state` に保持します。ローカルに Terraform state を保存せず、構成 ZIP には `main.tf` と `.terraform.lock.hcl` のみを含めます。削除完了までは残存リソースの料金が発生します。
 
 [Resource Manager の Destroy](https://docs.oracle.com/en-us/iaas/Content/ResourceManager/Tasks/create-job-destroy.htm) · [バケットの削除条件](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets_topic-To_delete_a_bucket.htm)
+
+## 稼働中の版を守る
+
+|方式|選ぶ条件|切戻し・費用|
+|---|---|---|
+|退避後に上書き|停止を許容し復元試験済み|アプリと DB 処理を同時復元。退避保管費|
+|新アプリと専用処理、原本共用|同じデモの別版を並行確認|旧版の入口へ戻す。ジョブと推論の重複に注意|
+|独立環境|別デモ、権限や保持を隔離|別スタックの費用と個別の削除承認|
+
+1. アプリ ID・別名・版、受付先、ジョブ、キュー、記録表、共有依存、件数と更新時刻を記録する。退避と復元手順、旧版の保持・停止、費用を提示する。
+2. 並行版では [実演試験](verification.md#実演の模擬試験) の plan に任意の release を追加できる。old は app、version、alias、job、queue、records、shared（共有名配列）。new は app、alias、job、queue、records と照合用 expected_app、expected_version。照合例は [test_release](../tests/test_rehearsal.py)。この照合は入力された台帳だけを使う。実際の配備前には対象環境から再取得し、所有・接続先・名前・旧版との分離が不明なら止める。
+3. 検証用の書込みは専用キューと専用表に限定する。旧版のアプリ定義、ジョブ状態・実行回数、受付件数と記録件数を試験前後で比較する。差異があれば切替を止め、通常利用との区別を調査する。
+4. 共有資産と旧版を片付け対象に含めない。版だけの撤去にスタック全体の Destroy を使わない。保持対象に影響する場合は停止する。検証用の専用資産も対象確認と別途承認が必要。

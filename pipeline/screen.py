@@ -54,3 +54,20 @@ def admin_check(url, password):
             page.get_by_text("Create Workspace", exact=True).first.wait_for()
         finally:
             browser.close()
+
+
+def check_guide(page, plan):
+    """同じページで質問の順番と表示結果を検査。実サービスの操作は行わない。"""
+    from playwright.sync_api import expect
+
+    buttons = page.get_by_role("button")
+    expect(buttons).to_have_count(len(plan["steps"]))
+    for index, step in enumerate(plan["steps"]):
+        button = buttons.nth(index)
+        expect(button).to_have_text(step["question"])
+        button.click()
+        detail = button.locator("..").locator("div").first
+        expect(detail).to_be_visible()
+        for term in step["expect"]:
+            expect(detail).to_contain_text(str(term))
+        expect(detail).to_contain_text("模擬一致")

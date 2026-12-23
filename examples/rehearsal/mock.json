@@ -1,0 +1,157 @@
+{
+  "actor": "reviewer",
+  "session": "one",
+  "http": {
+    "platform": 200,
+    "workspace": 200,
+    "agent": 200,
+    "deployment": 200,
+    "chat": 200,
+    "tool": 200,
+    "apex": 200,
+    "generation": 200,
+    "runtime_get": 404
+  },
+  "responses": {
+    "find": {
+      "request": "find",
+      "answer": "試作B",
+      "seconds": 4,
+      "attempts": [
+        {
+          "http": 200,
+          "request": "find",
+          "answer": "試作B",
+          "outputs": [
+            {},
+            {
+              "trace": [
+                {
+                  "tool_name": "lookup",
+                  "status": "SUCCEEDED",
+                  "value": "試作B"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "check": {
+      "request": "check",
+      "answer": "3カ月残る",
+      "seconds": 5
+    },
+    "compare": {
+      "request": "compare",
+      "answer": "前払いに賛同、金額未定",
+      "seconds": 7,
+      "citations": [
+        {
+          "number": 1,
+          "quote": "前払いに賛同、金額未定",
+          "evidence": "商談記録@1"
+        }
+      ],
+      "rerank": "ok",
+      "parts": {
+        "search": 1,
+        "rerank": 1
+      }
+    },
+    "compute": {
+      "request": "compute",
+      "answer": "粗利40、不足30（万円）",
+      "seconds": 3
+    },
+    "change": {
+      "request": "change",
+      "answer": "許容30日で提案",
+      "seconds": 6
+    },
+    "counter": {
+      "request": "counter",
+      "answer": "金額未定",
+      "seconds": 3
+    },
+    "again": {
+      "request": "again",
+      "answer": "粗利40、不足0（万円）",
+      "seconds": 4
+    },
+    "propose": {
+      "request": "propose",
+      "answer": "全額前払いなら粗利40、不足0。金額未定、許容30日",
+      "seconds": 12,
+      "results": [
+        {
+          "role": "funds",
+          "request": "propose",
+          "seconds": 10,
+          "facts": {
+            "shortage": "不足0"
+          }
+        },
+        {
+          "role": "cost",
+          "request": "propose",
+          "seconds": 2,
+          "facts": {
+            "margin": "粗利40"
+          }
+        }
+      ],
+      "proposal": {
+        "status": "proposed",
+        "reason": "全額前払いなら粗利40、不足0。金額未定、許容30日",
+        "version": "v2",
+        "conditions": {
+          "original": {
+            "payment": "2030-03-15"
+          },
+          "offer": {},
+          "counter": {
+            "prepaid": true,
+            "amount": null
+          },
+          "criteria": {
+            "days": 30
+          },
+          "current": {
+            "payment": "2030-03-09"
+          },
+          "as_of": "2030-03-01",
+          "start": "2030-03-01"
+        },
+        "evidence": [
+          "見積@2",
+          "支払予定@1",
+          "商談記録@1"
+        ],
+        "open": [
+          "金額"
+        ],
+        "review": "支払変更時",
+        "tasks": [
+          "入金日確認"
+        ],
+        "id": "offer-b"
+      }
+    },
+    "save": {
+      "request": "save",
+      "answer": "",
+      "seconds": 0.4,
+      "approved": true,
+      "at": "2030-03-01T12:00:00+09:00",
+      "actor": "reviewer",
+      "session": "one",
+      "proposal_id": "offer-b"
+    }
+  },
+  "variants": {
+    "base": "要交渉",
+    "early": "資金確保",
+    "late": "資金不足"
+  }
+}
