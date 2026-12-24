@@ -28,6 +28,7 @@
 | デモに必要な規模でリソースを用意 | 準備時間と利用費用を抑える | 本番のデータ量や同時利用者数での性能は別途評価が必要 |
 | 新規の AIDP AI デモでは Autonomous AI Lakehouse（ALH）1台を AI・業務データ・APEX で共用 | DB の台数と接続設定を減らす | 障害や削除の影響が複数の用途に及ぶため、分離やデータ保持の要件を事前に確認 |
 | 公開サンプルや合成データを利用 | お客様の実データの提供を待たずに検討を始める | 実データでの分析結果や AI の回答品質は別途検証が必要 |
+| 端末の OS 資格情報ストアと短時間の読取専用 PAR を利用 | AIDP への DB パスワード登録と ADB への恒常的なバケット読取権限の付与を省く | 端末から取込を制御する必要があり、PAR の URL を知る人は失効まで対象ファイルを読める |
 | Terraform、OCI SDK、REST API、SQLcl を併用 | 基盤の構築からデータ加工やアプリ配備まで、工程に応じてツールを使い分ける | Terraform が管理する範囲は基盤の一部。後続の処理は各ツールで実行結果を確認 |
 | 一部の設定は利用者や環境管理者が実施 | 環境ごとの権限や認証方式に対応する | IAM の設定や、利用経路に応じて資格情報・外部カタログの登録が必要 |
 | デモ専用の環境を用意し、利用後に承認を得て削除 | 継続的な運用負担や費用を抑える | 残したいデータやアプリは削除前に保存方法を確認 |
@@ -72,9 +73,13 @@ $aidp-demo 標準の練習を始めてください。契約更新の要件例を
 
 ## どんな環境ができるか
 
-![練習用デモの構成。AIDP が Oracle GitHub から CSV を取得し、Object Storage に各層を保存。Gold を JDBC で ADB の実テーブルへ送り、APEX が参照する。](docs/images/architecture.svg)
+![練習用デモ。AIDP が公式 CSV を加工し、ADB が非公開バケットの Gold を短時間の PAR で取得。](docs/images/architecture.svg)
 
-練習用のデータは **AIDP が Oracle 公式 GitHub から直接取得**します。PC は構築の指示、APEX の配備、画面の確認に使います。CSV や Gold の転送に PC を経由しません。
+練習用のデータは **AIDP が Oracle 公式 GitHub から直接取得**します。標準構成では、実行 PC が OS の資格情報ストアを使って ADB に接続し、ADB が Object Storage から Gold を直接取り込みます。PC は CSV や Gold ファイルを中継しません。
+
+**対象は公開サンプルと承認済みの非機密の合成データです。** 実行 PC は Gold の Parquet 1個に読取専用の事前認証済リクエスト（PAR）を5分間だけ発行します。URL を知る人は失効まで読めるため、取込の成否にかかわらず直ちに削除を試み、失効を確認してから公開します。DB のロード履歴などに URL が残る可能性があります。
+
+AIDP Credential Store への DB パスワード登録は不要です。Notebook の完了後も、実行 PC の CLI が取込と失効を制御します。ローカル Spark と模擬試験の範囲、実機での確認項目、旧 JDBC 設定の移行方法は[Gold の転送と復旧](docs/gold-transfer.md)をご覧ください。
 
 | 新規作成するもの | 現在の構成案 |
 | --- | --- |
@@ -151,10 +156,11 @@ flowchart TB
   O <-->|原本・Bronze・Silver・Gold| S
   subgraph DB[Autonomous AI Lakehouse 1台]
     M[AI 管理領域・ベクトル]
-    B[投入専用ユーザー → 所有者のステージ表] -->|PL/SQL 公開| G[Gold・業務表・履歴]
+    B[ステージ表] -->|PL/SQL 公開| G[Gold・業務表・履歴]
     G --> P[同じ DB の APEX]
   end
-  S -->|外部カタログで追記| B
+  O -->|標準は短時間の PAR で取得| B
+  S -.->|明示選択時は外部カタログで追記| B
   A -->|AI 機能| M
   A -.->|検証済みの外部カタログで参照| G
 ```
@@ -165,7 +171,7 @@ Agent を伴わない AIDP の AI 機能は環境 JSON で `"aidp_ai": true` を
 
 ### Spark を起動する前に確認すること
 
-新規 AI デモでは、同じ ALH に **外部カタログから Gold を追記し、DB 側で検証・公開**する方式を先に提案します。通常の練習と既存の JDBC 案件は従来のままです。
+標準の Gold 転送は OS の資格情報ストアと PAR を使います。新規 AI デモで同じ ALH の外部カタログから追記する場合は、次の手順で経路を明示します。
 
 |順序|操作|
 |---|---|
@@ -174,7 +180,7 @@ Agent を伴わない AIDP の AI 機能は環境 JSON で `"aidp_ai": true` を
 |3. 1ジョブで確認|既知行の読取、ステージ追記、再読取、同じ入力の SKIP を確認し、専用 Spark を停止|
 |4. ALH 内で公開|SQLcl と Python で照合後、PL/SQL が受領履歴と公開表を更新。APEX は公開結果を参照|
 
-[設定例と診断・復旧手順](docs/catalog-loading.md)に従って投入方式を明示してください。別環境で外部カタログの少量追記まで成功しています。新しい自動処理全体は実機未検証です。利用者発行 PAR は別承認の障害調査だけに使います。
+[設定例と診断・復旧手順](docs/catalog-loading.md)に従って投入方式を明示してください。別環境で外部カタログの少量追記まで成功しています。新しい自動処理全体は実機未検証です。外部カタログ経路での診断用 PAR は別承認です。
 
 ### AIDP AI Agent を選んだ場合
 
@@ -260,14 +266,15 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 | 担当 | 準備するもの |
 | --- | --- |
 | OCI 管理者 | リージョン、コンパートメント OCID、Object Storage の namespace、サービス上限。[AIDP サービス用ポリシー](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/iam-policies-oracle-ai-data-platform.html)を利用者の権限とは別に設定 |
-| AIDP 管理者 | 実行者に Workbench のワークスペース、計算環境、Notebook、ジョブの操作と Credential Store の利用を許可。AIDP の実行主体に専用バケットの一覧・読書き・必要な削除を許可 |
-| ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、練習時は AIDP から GitHub へ HTTPS、PC と AIDP から ADB へ TLS。通常構成では両方の出口 CIDR を確認して接続元を限定。自動作成は公開範囲を別途確認 |
+| AIDP 管理者 | 実行者に Workbench のワークスペース、計算環境、Notebook、ジョブの操作を許可。AIDP の実行主体に専用バケットの一覧・読書き・必要な削除を許可 |
+| OCI 管理者 | 標準経路の実行者に専用バケットの参照、オブジェクト一覧・読取、PAR の作成・一覧・削除を許可。対象を限定し、PAR の利用可否を事前に確認 |
+| ネットワーク管理者 | PC から OCI API・Workbench・APEX へ HTTPS、PC から ADB へ TLS、ADB から Object Storage へ HTTPS。練習時は AIDP から GitHub へ HTTPS。通常構成では PC の出口 CIDR を限定し、自動作成時の公開範囲と外部カタログ利用時の接続経路は別途確認 |
 
 [管理者向けの事前準備と接続経路](docs/operations.md#作成前に揃えるもの)も確認してください。AI では作業要求・Audit の読取、SINGLE Wallet 生成権限、AIDP サービス主体の DB 連携権限も確認します。上記の IAM・ネットワーク設定は専用スタックの作成対象に含まれません。
 
 ## OCI に構築する
 
-### 構築の流れ（解約リスクの理由を説明する AI Agent の例）
+### 構築の流れ（外部カタログを選んだ AI Agent の例）
 
 **Terraform が担当するのは、②の OCI 基盤の作成までです。** Codex は利用者の PC で `demo.py` を実行し、工程に応じて操作先を切り替えます。
 
@@ -282,9 +289,9 @@ SQLcl は `sql` または `sqlcl` が PATH にあれば検出されます。別�
 
 [図を大きく開く](docs/images/lifecycle.svg) · [構築の承認手順](#作成を承認する) · [中断時の再開方法](#中断したとき) · [削除の手順](#デモ終了後に環境を削除する)
 
-②では**スタック作成と基盤構築を別々に承認**します。この図は新規 AI デモの構築例です。外部カタログの接続権限と Agent の業務データ参照は対象環境で検証します。AI を使わない練習デモでは Terraform が通常の ADB を作成し、④を省き、⑤で ADB のデータを参照する画面を配備します。APEX から Agent を呼び出す機能とテスト質問による回答確認は、案件ごとに実装・検証します。
+②では**スタック作成と基盤構築を別々に承認**します。この図は外部カタログを選んだ新規 AI デモの構築例です。標準経路の③では、Spark の停止後に PC から短時間の PAR を発行し、ADB が Gold を取得します。外部カタログの接続権限と Agent の業務データ参照は対象環境で検証します。AI を使わない練習デモでは Terraform が通常の ADB を作成し、④を省き、⑤で ADB のデータを参照する画面を配備します。APEX から Agent を呼び出す機能とテスト質問による回答確認は、案件ごとに実装・検証します。
 
-初回に Credential Store の登録などが必要な場合は、Codex が作業を一時停止して操作と再開方法を案内します。
+初回は OS の資格情報ストアと、利用する転送方式の権限・接続経路を確認します。
 
 ### 構築を依頼する
 
@@ -308,7 +315,7 @@ $aidp-demo 契約更新リスク管理を OCI に構築したいです。
 
 新規 AI デモの外部カタログ経路では、基盤構築後に `catalog-setup` の差分と `run` の実行を別々に承認します。投入・参照・APEX 解析用の資格情報は専用ユーザー作成時に、閲覧者の資格情報は初回実行時に OS 資格情報ストアに保存します。
 
-従来の JDBC 経路では初回の `run` で解析スキーマ `AIDP_DEMO` と APEX 閲覧者 `DEMO_VIEWER` のパスワードを別々に生成し、PC の OS 資格情報ストアに保存します。値はチャットや環境ファイルに記載しません。[資格情報の確認方法](docs/operations.md#資格情報の確認と再開)
+標準の PAR 経路では発行範囲と履歴への URL 残存リスクを確認してから実行します。初回の `run` で解析スキーマ `AIDP_DEMO` と APEX 閲覧者 `DEMO_VIEWER` のパスワードを別々に生成し、PC の OS 資格情報ストアに保存します。値はチャットや環境ファイルに記載しません。[資格情報の確認方法](docs/operations.md#資格情報の確認と再開)
 
 原則として AIDP、ADB、非公開バケットを新規作成します。再実行時は同じデモ環境を使います。既存資産の利用を指定された場合は対象を確認します。CLI は既存スタックを自動で取り込みません。
 
@@ -369,7 +376,7 @@ python demo.py run --env env/oci.local.json --scenario baseline --spec /tmp/rene
 
 ジョブ送信後は AIDP が ADB 公開まで実行します。端末を切断した場合は `resume` でジョブの結果確認と APEX 配備・検証を続けます。
 
-初回は AIDP の専用インスタンス・既定ワークスペースの作成後に Credential Store を確認します。登録が必要な場合は CLI が対象名と再開方法を表示します。`resume` は接続先と実リソースを再確認し、中断時の仕様・シナリオで続けます。`status` は保存状態を表示します。
+`resume` は接続先と実リソースを再確認し、中断時の仕様・シナリオで続けます。`status` は保存状態を表示します。Gold の PAR が失効未確認の場合は同じ環境で `resume` を実行します。[取込結果が不明なときの対応](docs/gold-transfer.md#漏えいと障害への対応)も確認してください。
 
 ## デモの説明用 HTML スライド
 
@@ -459,8 +466,8 @@ python demo.py destroy --env env/oci.local.json --approve DELETE_CODE
 |取込・Bronze|専用バケットの `runs/<実行ID>/raw/` に CSV の原文を保存し、Bronze に文字列のまま Parquet で保存|
 |Silver|重複行を除去し、型を統一して対象週または最新点検を照合|
 |Gold|判定ルールで絞り、対象別の指標と根拠を Parquet で保存|
-|ADB・APEX|Spark JDBC で DEMO_STAGE に書き込み、件数と指標を照合。集計・根拠・受領記録を一括で置換し、APEX から実テーブルを参照|
+|ADB・APEX|ADB が短時間の PAR と DBMS_CLOUD.COPY_DATA で DEMO_STAGE に取り込み、失効確認と件数・指標の照合後に集計・根拠・受領記録を一括更新。APEX から実テーブルを参照|
 
-練習用の JDBC 経路では AIDP のドライバーから `raw.githubusercontent.com:443` への DNS・HTTPS、バケットの読書き、ドライバーとワーカーから ADB への JDBC/TLS が必要です。ADB にバケット読取権限を付ける必要はありません。
+練習用の標準経路では AIDP のドライバーから `raw.githubusercontent.com:443` への DNS・HTTPS、専用バケットの読書き、ADB から Object Storage への HTTPS が必要です。ADB への恒常的なバケット読取権限は不要です。
 
 </details>

@@ -13,7 +13,6 @@ STEPS = {
     "基盤作成": "infra",
     "接続": "infra",
     "スキーマ": "apex",
-    "転送認証": "workbench",
     "計算環境": "workbench",
     "画面": "apex",
     "画面検証": "apex",

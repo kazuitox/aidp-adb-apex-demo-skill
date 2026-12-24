@@ -26,7 +26,7 @@
 [Oracle AI Feature Management](https://docs.oracle.com/en/cloud/paas/ai-data-platform/aidug/ai-feature-enablement.html) は AI とデータ処理・Gold の共用を想定している。[DB ユーザー作成](https://docs.oracle.com/en/cloud/paas/autonomous-database/serverless/adbsb/manage-users-create.html)に従い、業務領域には専用ユーザーと DATA クォータを割り当てる。
 
 - 新規 AI デモの[外部カタログ経路](catalog-loading.md)は所有者、投入、Agent 参照、APEX を分離する。
-- 従来の JDBC 版は専用 DB ごとに `AIDP_DEMO` が業務表・Gold・公開 PL/SQL を所有し、ロードと APEX 解析を兼ねる。DATA 100M、CREATE SESSION/TABLE/PROCEDURE。Workspace の閲覧者は `DEMO_VIEWER`。共用 ALH では初回の同名ユーザーや Workspace を流用せず、再開時は DB OCID・ユーザー ID・Workspace ID を照合する。ADMIN と AIDP 管理領域には業務表を置かず、内部メタデータや資格情報を編集しない。
+- [標準 PAR 方式](gold-transfer.md)は専用 DB ごとに `AIDP_DEMO` が業務表・Gold・公開 PL/SQL を所有し、ロードと APEX 解析を兼ねる。DATA 100M、CREATE SESSION/TABLE/PROCEDURE、EXECUTE ON DBMS_CLOUD。Workspace の閲覧者は `DEMO_VIEWER`。共用 ALH では初回の同名ユーザーや Workspace を流用せず、再開時は DB OCID・ユーザー ID・Workspace ID を照合する。ADMIN と AIDP 管理領域には業務表を置かず、内部メタデータや資格情報を編集しない。
 - 案件に応じてデータマート、模擬業務表、RAG 文書・ベクトル、シミュレーション、意思決定・実行履歴を同じ DB に置く。分離が必要なら demo_id 由来の名前で所有者、ステージ追記と公開実行だけの Loader、公開ビュー SELECT だけの Reader、APEX 解析用 App を設計する。Agent に所有者の資格情報を渡さない。
 - ALH の ECPU・自動拡張・ストレージ・バックアップは1台分。自動作成でも有料。Master Catalog、Spark、AI Compute、Object Storage、推論・Embedding・Rerank は利用量と契約単価で別計上する。BYOL、公開範囲、費用が未確認なら作成を保留する。
 - 既存業務 DB 必須、独立した保持期間、ネットワーク境界、性能・可用性、負荷分散、本番再現、契約・技術制約がある場合だけ分離を比較する。まず1台の `terraform_dw` 等で解決できるか確認する。1台で成立しない理由、分離の利点、追加費用・通信設定・運用・削除と保持への影響を説明する。2台目は自動作成せず別途承認と設計が必要。既存 DB の DDL・権限変更・投入・配備・削除も各別承認が必要で、標準 CLI では実行しない。
@@ -65,9 +65,11 @@
 ```
 
 3. 書込の再実行試験は `write`、SQL Tool の権限・回答試験は `sql_tool` に別記する。API が返さない権限や実行結果は証跡の有無を判定するだけで自動実証しない。安全な自動カタログを優先し、不足時には同じ ALH に専用ユーザーとカタログを提案する。DB は増やさない。
-4. `spark_routes.read` と `write` は独立に `auto_catalog` / `dedicated_catalog`（key 指定）、`jdbc` / `connector`（aidp、adb、checked_on、driver、executor と read または write_replay の証跡）を選択できる。これは経路の検証用。業務入力のカタログ読取と標準コネクタは案件別 Notebook で実装する。新規 AI のステージ投入は[外部カタログ](catalog-loading.md)を第一候補とする。明示した JDBC は維持し、いずれも PL/SQL で公開する。
+4. `spark_routes.read` と `write` は独立に `auto_catalog` / `dedicated_catalog`（key 指定）、`jdbc` / `connector`（aidp、adb、checked_on、driver、executor と read または write_replay の証跡）を選択できる。これは経路の検証用。業務入力のカタログ読取と標準コネクタは案件別 Notebook で実装する。書込指定を省略すると PAR 方式になる。[外部カタログ](catalog-loading.md)は明示選択時に使う。JDBC は検証記録の参照のみで、現行版のクラウド投入には指定できない。
 
 ## Spark の検証ゲート
+
+以下の直接 JDBC の条件は旧方式の記録。標準 PAR 方式では Spark に DB 接続情報を渡さない。
 
 端末の Wallet と Spark 用の配布方式は独立して検証する。PC パス、共有領域、Notebook 埋込み、broadcast、addFile による Wallet 配布は禁止。検証用に限定したユーザー・表の作成、権限付与や書込にも事前承認を得る。
 
@@ -76,7 +78,7 @@
 |外部カタログ CATALOG|対象表の既知行読取。追記の許可と対応を別途確認。成功しても公開プロシージャの実行証明にはならない|
 |直接 JDBC|専用 Compute のドライバー・全 Executor に同一の機密ファイルを読取専用で安全に配置できること。Thin、Oracle PKI 等の対応、LOW・TCPS とサーバー名検証、実ワーカーのタスク ID、試験 ID ごとの1件追記・再実行後の独立照合|
 
-配布 API の実機確認は未完了。実績が取れた場合のみ環境 JSON の `spark_mtls` に `mode`（JDBC）、`aidp`・`adb`（対象 OCID）、`wallet_dir`（対象 Compute 専用の /opt 配下）、`secure_mount`・`driver`・`executor`・`write_replay`（実証記録への参照）、`checked_on` を記録する。証跡がなければ公開を保留する。実行時もドライバー接続と Spark JDBC 読取を検証してからステージングし、検証済みバッチだけ公開する。失敗時は前回結果を保持する。
+旧版の Spark 用 Wallet 配布 API は実機未検証。旧設定の `spark_mtls` は標準 PAR 方式で使用しない。
 
 ## 復旧と削除
 

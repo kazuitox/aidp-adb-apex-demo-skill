@@ -72,6 +72,7 @@ def schema(cfg, admin_pass, loader_pass, viewer_pass):
         shared = cfg.get("_catalog_stage")
         if not shared:
             ensure_business_user(c, cfg, loader_pass)
+            c.execute("grant execute on DBMS_CLOUD to AIDP_DEMO")
         else:
             state, save = cfg["_schema_record"]
             old = state["catalog_db"].get("workspace")

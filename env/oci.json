@@ -9,7 +9,5 @@
   "aidp_endpoint": "https://aidp.ap-tokyo-1.oci.oraclecloud.com",
   "object_endpoint": "https://objectstorage.ap-tokyo-1.oraclecloud.com",
   "shape": "intel.generic",
-  "spark_version": "3.5.0",
-  "credential_name": "aidp_demo_loader",
-  "credential_key": "password"
+  "spark_version": "3.5.0"
 }

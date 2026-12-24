@@ -70,6 +70,9 @@ def validate_routes(cfg, adb, report):
         kind = route.get("kind")
         if kind in ("auto_catalog", "dedicated_catalog"):
             ok = any(c["key"] == route.get("key") and c[op] for c in report["候補"])
+        elif kind == "par" and op == "write":
+            # 実行 PC と ADB の経路。Spark 側から実証できない。
+            ok = False
         elif kind in ("jdbc", "connector"):
             ok = (route.get("adb") == adb and route.get("aidp") == cfg["aidp"]
                   and evidence(route, "driver", "executor", "checked_on", "read" if op == "read" else "write_replay"))

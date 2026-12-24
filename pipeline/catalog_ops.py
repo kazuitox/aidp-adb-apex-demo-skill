@@ -42,23 +42,27 @@ def bucket(m, record):
     return args
 
 
-def revoke(m, record):
-    args = bucket(m, record)
+def revoke(m, record, scope=None):
+    args = (scope or bucket)(m, record)
     if not record.get("pending"):
         return
-    if not record.get("par_id"):
-        # POST 応答不明時は専用名・対象・権限を照合する。別の PAR は失効させない。
-        candidates = [p for p in pages(m.store.list_preauthenticated_requests, *args)
-                      if p.name == record["id"] and p.object_name == record["object"]
-                      and p.access_type == "ObjectRead"]
-        if len(candidates) != 1:
-            if not candidates and datetime.now(timezone.utc) >= datetime.fromisoformat(record["expires"]):
+    if scope or not record.get("par_id"):
+        # POST 応答が不明でも、同名の別オブジェクトや別権限を失効させない。
+        matches = [p for p in pages(m.store.list_preauthenticated_requests, *args)
+                   if p.name == record["id"] or p.id == record.get("par_id")]
+        if not matches:
+            if datetime.now(timezone.utc) >= datetime.fromisoformat(record["expires"]):
                 record["pending"] = False
                 m.save()
                 return
-            raise RuntimeError("PAR 発行結果未確定。再送禁止")
-        record["par_id"] = candidates[0].id
-        m.save()
+            raise RuntimeError("PAR 発行・失効結果未確定。再送禁止")
+        if (len(matches) != 1 or matches[0].object_name != record["object"]
+                or matches[0].access_type != "ObjectRead" or matches[0].name != record["id"]
+                or matches[0].id != record.get("par_id", matches[0].id)):
+            raise RuntimeError("失効対象が一意に一致しません")
+        if not record.get("par_id"):
+            record["par_id"] = matches[0].id
+            m.save()
     pid = record["par_id"]
     try:
         m.store.delete_preauthenticated_request(*args, pid, retry_strategy=no_retry())
@@ -76,10 +80,10 @@ def no_retry():
     return NoneRetryStrategy()
 
 
-def with_par(m, record, load):
+def with_par(m, record, load, scope=None):
     from oci.object_storage.models import CreatePreauthenticatedRequestDetails
 
-    args = bucket(m, record)
+    args = (scope or bucket)(m, record)
     expires = datetime.now(timezone.utc) + timedelta(minutes=5)
     request = CreatePreauthenticatedRequestDetails(name=record["id"], object_name=record["object"],
                                                    access_type="ObjectRead", time_expires=expires)
@@ -88,6 +92,11 @@ def with_par(m, record, load):
     m.save()
     try:
         par = m.store.create_preauthenticated_request(*args, request, retry_strategy=no_retry()).data
+        if scope and (par.name != record["id"] or par.object_name != record["object"]
+                      or par.access_type != "ObjectRead" or not par.id or par.time_expires > expires):
+            raise ValueError("PAR 応答が要求と一致しません")
+        if scope:
+            record["expires"] = par.time_expires.isoformat()
         record["par_id"] = par.id
         m.save()
         endpoint = m.store.base_client.endpoint
@@ -95,7 +104,7 @@ def with_par(m, record, load):
             raise ValueError("PAR 形式不正")
         load(endpoint.rstrip("/") + par.access_uri)
     finally:
-        revoke(m, record)
+        revoke(m, record, scope)
 
 
 def copy_once(c, owner, trial, uri):

@@ -10,8 +10,6 @@
   "object_endpoint": "",
   "shape": "",
   "spark_version": "",
-  "credential_name": "",
-  "credential_key": "",
   "procedures": {
     "wallet": {
       "mode": "",

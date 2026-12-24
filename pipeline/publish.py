@@ -1,7 +1,7 @@
-"""最終 Notebook セルに埋め込む Spark JDBC 公開処理。"""
+"""Gold の転送用データと外部カタログの公開処理。"""
 
 
-def stage_gold(spark, gold_path, batch, options):
+def stage_frame(spark, gold_path, batch):
     from pyspark.sql import functions as F
 
     detail = spark.read.parquet(gold_path + "/evidence")
@@ -15,20 +15,33 @@ def stage_gold(spark, gold_path, batch, options):
     payload = combined.withColumn("batch_id", F.lit(batch)).select(
         *[F.col(c).alias(c.upper()) for c in columns]
     )
-    # 空の Gold でも同じ JDBC 経路を検証する。P 行は公開対象外。
+    # 空の Gold でも同じ転送経路を検証する。P 行は公開対象外。
     probe = spark.range(1).select(
         F.lit(batch).alias("BATCH_ID"), F.lit("P").alias("KIND"),
         F.lit("-").alias("ALERT_ID"), F.lit("-").alias("ENTITY_NAME"),
     )
-    # JDBC ドライバーによって文字列の NULL を CLOB としてバインドするため、
     # 公開に使わない文字列列だけに固定値を指定する。
     staged = payload.unionByName(probe, allowMissingColumns=True)
-    (
+    frame = (
         staged.withColumn(
             "DETAIL_ID", F.when(F.col("KIND") == "E", F.col("DETAIL_ID")).otherwise(F.lit("-"))
         )
         .fillna({"REASON": "-"})
-        .write.format("jdbc")
+    )
+    return frame, counts
+
+
+def stage_gold_parquet(spark, gold_path, batch):
+    frame, counts = stage_frame(spark, gold_path, batch)
+    frame.coalesce(1).write.mode("errorifexists").parquet(gold_path + "/transfer")
+    print("Gold 転送用ファイル作成", *counts)
+
+
+def stage_gold(spark, gold_path, batch, options):
+    """ローカル JDBC 互換試験用。Notebook には含めない。"""
+    frame, counts = stage_frame(spark, gold_path, batch)
+    (
+        frame.write.format("jdbc")
         .options(**options)
         .option("dbtable", "DEMO_STAGE")
         .option("numPartitions", "1")
@@ -39,7 +52,8 @@ def stage_gold(spark, gold_path, batch, options):
     return counts
 
 
-def publish(spark, aidputils, cfg, gold_path, snapshot_id):
+def publish(spark, password, cfg, gold_path, snapshot_id):
+    """旧 JDBC の取引制御をオフラインで検証する。"""
     import uuid
 
     batch = uuid.uuid4().hex
@@ -47,7 +61,7 @@ def publish(spark, aidputils, cfg, gold_path, snapshot_id):
         "url": "jdbc:oracle:thin:@" + cfg["dsn"],
         "driver": "oracle.jdbc.OracleDriver",
         "user": "AIDP_DEMO",
-        "password": aidputils.secrets.get(name=cfg["credential_name"], key=cfg["credential_key"]),
+        "password": password,
     }
     jvm = spark._jvm
     props = jvm.java.util.Properties()
@@ -101,7 +115,7 @@ def check_routes(report, catalog_stage=None):
         if not route["証跡あり"]:
             raise ValueError(f"{op} の実機証跡不足。同じ ALH の接続・権限・Wallet を確認してください")
         if op == "write" and route["方式"] != "jdbc":
-            raise ValueError("標準 Notebook の公開は JDBC 専用です。選択経路のステージング実装を先に検証してください")
+            raise ValueError("選択経路のステージング実装を先に検証してください")
 
 
 def spark_target(cfg, adb):

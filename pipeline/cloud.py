@@ -6,7 +6,7 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
-from . import agent, catalog, catalog_db, passwords, lakehouse, oracle, publish, wallet
+from . import gold_transfer, agent, catalog, catalog_db, passwords, lakehouse, oracle, publish, wallet
 from .resource_manager import inspect_state, KINDS, TF_KEYS, kinds, Manager, bundle, config_hash, fingerprint, require_approval
 from .slides import write_slides
 from .spec import ROOT, adapter, digest, read, snapshot_id
@@ -29,11 +29,11 @@ COST = (
     "Object Storage の保管・リクエスト・転送。契約単価と起動時間で変動します。"
 )
 GUIDE = {
-    "DB公開": "SQLcl の照合、バッチ受領記録と公開 PL/SQL を確認。resume で同じバッチを照合します。",
+    "DB公開": "PAR 失効・ロード状態・受領記録を確認。未確定時は再送せず docs/gold-transfer.md を参照。外部カタログは SQLcl で照合。",
     "カタログ確認": "対象 ALH と外部カタログの対応、権限、同期、各経路を確認してください。",
     "Wallet": "SINGLE Wallet 生成権限、端末の資格情報ストア、保存先権限を確認してください。秘密値を共有しないでください。",
     "DB検証": "db_checks で ADMIN、TCPS/LOW、Python、SQLcl、APEX 権限と管理画面を個別に確認してください。",
-    "Spark経路": "外部カタログと直接 JDBC を分け、専用 Compute のドライバー・ワーカーの検証記録を確認してください。",
+    "Spark経路": "外部カタログの設定と、専用 Compute のドライバー・ワーカーの検証記録を確認してください。",
     "端末の資格情報": "構築に使用した OS ユーザーで資格情報ストアのロックを解除し、同じ端末で再開してください。",
     "AI Agent": "対象 Workspace の AI Compute、Volume、モデル権限、CANVAS の検証結果と Deployment の状態を確認してください。",
     "削除前確認": "Stack の OCID、所有タグ、Terraform state と削除計画を照合し、差分があれば destroy-plan を再実行してください。",
@@ -48,8 +48,7 @@ GUIDE = {
     "接続": "利用者 端末から ADB の TLS ポート、AIDP API への HTTPS 接続と Resource Manager の State 取得権限を確認してください。",
     "スキーマ": "ADB の ADMIN 権限、AIDP_DEMO 用秘密と APEX バージョンを確認してください。対象は今回作成した ADB です。",
     "計算環境": "Workbench で既定ワークスペースの利用権限、Compute の作成権限・Shape・サービス制限を確認してください。",
-    "転送認証": "Workbench の Authorization and Access → Credential Store で、指定名の Secret Token に指定キーを登録します。値は OS 資格情報ストアの対象サービスにある AIDP_DEMO のパスワードと同じものです。実行ユーザーに利用権限を付与してください。",
-    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。合成時は承認した規模・原本の整合性・判定結果を、公式サンプルの直接取込時は raw.githubusercontent.com:443 への通信と SHA-256 を確認します。原本・各層は AIDP のバケット読書き、ADB はドライバーとワーカーの Oracle JDBC・TLS 経路・DEMO_STAGE への書込権限を確認します。",
+    "ノートブック": "Job Runs の demo タスクで失敗セルを確認してください。合成時は承認した規模・原本の整合性・判定結果を、公式サンプルの直接取込時は raw.githubusercontent.com:443 への通信と SHA-256 を確認します。原本・各層と転送先のバケット権限を確認します。",
     "画面": "SQLCL_BIN を対応版に設定し、対象 ADB の AIDP_DEMO ワークスペース、アプリの配備権限を確認してください。",
     "説明資料": "検証画像と進捗フォルダの書き込み権限を確認してください。",
     "画面検証": "DEMO_VIEWER の OS 保存資格情報、利用者 の HTTPS 接続経路と Chromium を確認してください。python -m playwright install chromium でブラウザーを準備した後、resume を実行します。",
@@ -94,12 +93,12 @@ def require(cfg, keys):
 
 def agent_summary(cfg):
     if lakehouse.mode(cfg) == "standard":
-        return {"課金範囲": COST}
+        return {"課金範囲": COST, "Gold 投入": gold_transfer.NOTICE}
     return {
         **lakehouse.terms(cfg),
-        "Gold 投入候補": ("外部カタログを優先。専用ユーザーの DWROLE と共有 DATA_PUMP_DIR を別承認。"
-                      "Spark ジョブ後に専用 Compute を停止し、ALH 内で公開" if lakehouse.mode(cfg) == "aidp_new"
-                      else "既存 DB は読取のみ。事前作成 DW は JDBC"),
+        "Gold 投入候補": ("既存 DB は読取のみ" if lakehouse.mode(cfg) == "existing" else
+                      "外部カタログ。専用ユーザーの DWROLE と共有 DATA_PUMP_DIR を別承認" if catalog.selected(cfg)
+                      else gold_transfer.NOTICE),
         "AI Agent": cfg.get("agent_plan"),
         "課金範囲": COST + "AI Compute、Generative AI 推論、Embedding、Rerank、ツールは利用分を追加。",
     }
@@ -247,7 +246,6 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
             "aidp_endpoint",
             "shape",
             "spark_version",
-            *(() if catalog.selected(cfg) or state.get("action") == "verify-db" else ("credential_name", "credential_key")),
         ),
     )
     url = urlsplit(cfg["aidp_endpoint"])
@@ -312,23 +310,26 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
             return {"検証": checks, "業務書込": False, "実測": state.get("observed_db")}
     version = snapshot_id(spec, scenario)
     use_catalog = catalog.selected(cfg)
-    if method in ("aidp_new", "terraform_dw"):
+    kind = cfg.get("spark_routes", {}).get("write", {}).get("kind", "par")
+    if not use_catalog and (kind != "par" or state.get("catalog_db")):
+        raise ValueError("投入方式を確認してください。旧 JDBC の移行は docs/gold-transfer.md を参照")
+    route = "catalog" if use_catalog else "par"
+    if state.get("run_token") and state.get("run_route") != route:
+        raise ValueError("処理中の旧版や別経路のジョブは移行できません。元の設定と版で完了してください")
+    if method in ("aidp_new", "terraform_dw") and use_catalog:
         stage("Spark経路")
-        if use_catalog:
-            import oracledb
-            with oracledb.connect(user="ADMIN", password=admin, **oracle.connection(cfg)) as db_conn:
-                plan = catalog_db.inspect(db_conn.cursor(), cfg, state)
-            if plan["構築"] or any(plan["投入"].get(k) for k in ("不足", "未確認", "要調査")):
-                raise ValueError("catalog-setup で権限・構造を一括確認してください")
-            cfg["_catalog_stage"] = catalog.target(cfg, state, state["catalog_review"], version)
-        elif state.get("catalog_db"):
-            raise ValueError("専用カタログ環境は JDBC に自動移行しません")
+        import oracledb
+        with oracledb.connect(user="ADMIN", password=admin, **oracle.connection(cfg)) as db_conn:
+            plan = catalog_db.inspect(db_conn.cursor(), cfg, state)
+        if plan["構築"] or any(plan["投入"].get(k) for k in ("不足", "未確認", "要調査")):
+            raise ValueError("catalog-setup で権限・構造を一括確認してください")
+        cfg["_catalog_stage"] = catalog.target(cfg, state, state["catalog_review"], version)
         publish.check_routes(state["catalog_review"], cfg.get("_catalog_stage"))
         done()
-    if "_client_connect" in cfg and not use_catalog:
-        stage("Spark経路")
-        cfg["dsn"] = publish.spark_target(cfg, adb)
-        done()
+    elif method in ("aidp_new", "terraform_dw"):
+        # 読取経路が明示されていれば従来の証跡確認を維持する。
+        routes = state["catalog_review"]["経路"]
+        publish.check_routes({"経路": {k: v for k, v in routes.items() if k != "write"}})
     stage("端末の資格情報")
     loader, viewer = passwords.prepare(state, save)
     done()
@@ -339,15 +340,10 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     cfg.pop("_schema_record", None)
     done()
     wb = Workbench(cfg, infra["aidp"], signer)
-    stage("転送認証")
-    if not use_catalog and not wb.select("/credentials", "displayName", cfg["credential_name"]):
-        raise ValueError(
-            f"OS 資格情報ストアのサービス名は {passwords.service(state)} です。Credential Store に {cfg['credential_name']} がありません。キーは {cfg['credential_key']} です"
-        )
-    done()
     stage("計算環境")  # Alloy の起動前確認
     done()
     stage("ノートブック")
+    state["run_route"] = route
     state.setdefault("run_token", uuid.uuid4().hex)
     if state["run_token"] not in state.setdefault("runs", []):
         state["runs"].append(state["run_token"])
@@ -364,8 +360,11 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
             state["spark_failed"] = True
             save()
         raise
-    if use_catalog:
-        stage("DB公開")
+    done()
+    stage("DB公開")
+    if not use_catalog:
+        gold_transfer.transfer(Manager(cfg, state, save), cfg, loader, version, business.expected(spec, scenario))
+    else:
         target = cfg["_catalog_stage"]
         from datetime import datetime, timezone
         state["catalog_trial"] = dict(target["scope"], batch=target["batch"], run=run_id,
@@ -404,8 +403,7 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
         "showcase": spec["showcase"],
         "verified": "ADB 件数・根拠ID・APEX メタデータ照合済み。画面表示は未確認",
     }
-    if use_catalog:
-        report["transfer"] = "外部カタログ"
+    report["transfer"] = "外部カタログ" if use_catalog else "PAR / COPY_DATA"
     if agent_result:
         report["agent"] = agent_result
     stage("画面検証")
@@ -431,6 +429,8 @@ def real_run(cfg, spec, scenario, folder, state, stage, done, save):
     )
     done()
     persist(folder / ("result-" + state["run_token"] + ".json"), report)
+    state.pop("gold_par", None)
+    state.pop("run_route", None)
     state.pop("successful_run", None)
     state.pop("pending_run", None)
     state.pop("run_token", None)
@@ -469,6 +469,14 @@ def execute(args, spec):
                 state["completed"].append(state["stage"])
             save()
 
+        if state.get("gold_par", {}).get("pending") and args.action != "status":
+            if (args.action != "resume" or state.get("target") !=
+                    [cfg[k] for k in ("region", "compartment_id", "namespace", "demo_id")]):
+                raise ValueError("同じ環境で resume を実行し Gold PAR の失効を確認してください")
+            try:
+                gold_transfer.recover(Manager(cfg, state, save))
+            except Exception:
+                raise SystemExit("Gold PAR の失効未確認。対象・権限を確認し resume してください") from None
         if args.action in ("catalog-setup", "load-history", "probe-copy", "cleanup-copy", "recover-copy", "stop-spark"):
             from .catalog_ops import operate
             try:
@@ -523,9 +531,11 @@ def execute(args, spec):
             raise ValueError("専用 Spark の停止未確認。resume または stop-spark で確認してください")
         if state.get("copy_probe", {}).get("pending"):
             raise ValueError("診断 PAR の失効を recover-copy で確認してください")
+        restart_gold = (action == "run" and state.get("successful_run") and state.get("gold_par")
+                        and state["gold_par"]["phase"] in ("issuing", "copying"))
         scenario = args.scenario
         if action == "run" and state.get("mode") in ("aidp_new", "terraform_dw") and state.get("resource_ids"):
-            if state.get("pending_run") or state.get("cleanup_started") or state.get("orm_job"):
+            if (state.get("pending_run") and not restart_gold) or state.get("cleanup_started") or state.get("orm_job"):
                 raise ValueError("実行中の処理を resume してください")
             signature = fingerprint([cfg, spec, scenario, state["resource_ids"], state.get("observed_db")])
             if not args.approve:
@@ -536,7 +546,8 @@ def execute(args, spec):
                         "承認済み AI 構成": state.get("approved_agent"), "Spark": state.get("approved_compute"),
                         "共用 DB": state.get("db_link", {}).get("adb"), "経路確認": state.get("catalog_review"),
                         "追加実行": "SINGLE Wallet・DB 認証、スキーマと APEX、Spark、採用時のみ AI Compute・Agent 配備・推論費用",
-                        "シナリオ": scenario, "Spark 経路": cfg.get("spark_routes", {}).get("write", {}).get("kind", "JDBC"),
+                        "シナリオ": scenario, "Spark 経路": cfg.get("spark_routes", {}).get("write", {}).get("kind", "par"),
+                        "Gold 転送": None if catalog.selected(cfg) else gold_transfer.NOTICE,
                         "カタログ公開": ("既知行・追記・再読取・SKIP、SQLcl 照合、ADMIN で専用公開処理を実行"
                                       if catalog.selected(cfg) else None)}
             check = state.get("run_approval", {})
@@ -577,6 +588,10 @@ def execute(args, spec):
                 state.pop("authorization", None)
             if action not in ("destroy-plan", "destroy"):
                 state.pop("deletion", None)
+            if restart_gold:
+                # 新規実行の承認後だけ別バッチへ進む。同じ COPY を再送しない。
+                for key in ("gold_par", "successful_run", "pending_run", "run_token", "run_route"):
+                    state.pop(key, None)
             if action not in ("destroy-plan", "destroy") and state.get("pending_run"):
                 raise ValueError("前回のランを resume で照合してください")
             if action == "run":

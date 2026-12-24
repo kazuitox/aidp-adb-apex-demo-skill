@@ -24,7 +24,7 @@ create or replace procedure demo_publish(p_batch varchar2, p_snapshot varchar2, 
 begin
   lock table demo_receipt in exclusive mode;
   select count(*) into n from demo_stage where batch_id=p_batch and kind='P';
-  if n <> 1 then raise_application_error(-20003,'JDBC probe mismatch'); end if;
+  if n <> 1 then raise_application_error(-20003,'transfer probe mismatch'); end if;
   select count(*) into n from demo_stage where batch_id=p_batch and kind='A';
   if n <> p_alerts then raise_application_error(-20001,'alert count mismatch'); end if;
   select count(*) into n from demo_stage where batch_id=p_batch and kind='E';

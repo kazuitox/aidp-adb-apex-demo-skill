@@ -79,10 +79,12 @@ class Contracts(unittest.TestCase):
             nb = business.render(cfg, version, "updated", self.spec)
         code = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
         self.assertIn("originals = datasets(", code)
-        self.assertIn('.write.format("jdbc")', code)
+        self.assertNotIn("jdbc", code.lower())
+        self.assertNotIn("aidputils", code)
+        self.assertNotIn("loader", code)
         self.assertIn("raw.githubusercontent.com/oracle-samples/", code)
         self.assertNotIn("copy_data", code.lower())
-        self.assertNotIn("/transfer", code)
+        self.assertIn("/transfer", code)
 
     def test_app_variants(self):
         import shutil
@@ -112,11 +114,11 @@ class Contracts(unittest.TestCase):
                 if failure:
                     call.execute.side_effect = RuntimeError("rejected")
                     with self.assertRaisesRegex(RuntimeError, "rejected"):
-                        publish(spark, MagicMock(), cfg, "gold", "snapshot")
+                        publish(spark, "local-only", cfg, "gold", "snapshot")
                     conn.rollback.assert_called_once()
                     conn.commit.assert_not_called()
                 else:
-                    publish(spark, MagicMock(), cfg, "gold", "snapshot")
+                    publish(spark, "local-only", cfg, "gold", "snapshot")
                     conn.commit.assert_called_once()
                     conn.rollback.assert_not_called()
                 call.setString.assert_any_call(1, stage.call_args.args[2])

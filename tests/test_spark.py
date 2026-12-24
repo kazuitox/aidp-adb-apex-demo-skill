@@ -92,7 +92,13 @@ class Acceptance(unittest.TestCase):
                         if cell["cell_type"] == "code":
                             exec("".join(cell["source"]), scope)
                     self.assertEqual(len(scope["raw"]), 3)
-                    counts = scope["stage_gold"](spark, scope["base"] + "/gold", scenario, options)
+                    from pipeline.publish import stage_gold
+                    path = scope["base"] + "/gold"
+                    transfer = spark.read.parquet(path + "/transfer")
+                    self.assertEqual(len(transfer.inputFiles()), 1)
+                    self.assertEqual(transfer.count(), sum(expected) + 1)
+                    self.assertEqual(transfer.where("KIND = 'P'").count(), 1)
+                    counts = stage_gold(spark, path, scenario, options)
                     self.assertEqual(counts, expected)
                     rows = spark.read.jdbc(url, "DEMO_STAGE").filter("BATCH_ID = '" + scenario + "'")
                     actual = {r.KIND: r["count"] for r in rows.groupBy("KIND").count().collect()}

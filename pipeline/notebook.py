@@ -5,7 +5,7 @@ from .spec import adapter
 
 
 def publish_source():
-    return inspect.getsource(publish.stage_gold) + "\n" + inspect.getsource(publish.publish)
+    return inspect.getsource(publish.stage_frame) + "\n" + inspect.getsource(publish.stage_gold_parquet)
 
 
 def render(cfg, version, scenario):
@@ -79,15 +79,8 @@ def render(cfg, version, scenario):
              + f"\ntry:\n    stage_catalog(spark, base + '/gold', {args['table']!r}, {args['batch']!r}, snapshot_id, {args['marker']!r})"
              + "\nexcept Exception:\n    raise RuntimeError('外部カタログ投入失敗。権限と LOAD 履歴を確認') from None")
     else:
-        cell(
-            "markdown",
-            "## ADB に公開する\nGold の集計・明細と確認用1行を Spark JDBC で DEMO_STAGE に直接書き込みます。ADB が件数と指標を検証し、実テーブルを更新します。最後の件数を APEX と照合してください。",
-        )
-        safe = {k: cfg[k] for k in ("dsn", "credential_name", "credential_key")}
-        cell(
-            "code",
-            publish_source() + f"\npublish(spark, aidputils, {safe!r}, base + '/gold', snapshot_id)",
-        )
+        cell("markdown", "## 転送用 Gold を作成する\n集計・根拠・確認行を Parquet 1個に保存します。ジョブ成功後に端末から ADB の取込を実行します。")
+        cell("code", publish_source() + f"\nstage_gold_parquet(spark, base + '/gold', {run_prefix!r})")
     return {
         "nbformat": 4,
         "nbformat_minor": 5,
@@ -109,9 +102,6 @@ def preview(spec, scenario, directory):
             spec,
             bucket="preview",
             namespace="preview",
-            dsn="",
-            credential_name="",
-            credential_key="",
         ),
         version,
         scenario,
@@ -123,11 +113,6 @@ def preview(spec, scenario, directory):
         "base = tempfile.mkdtemp(prefix='aidp-demo-')\n"
     )
     nb["cells"][1]["source"] = start.splitlines(True)
-    nb["cells"][-2]["source"] = [
-        "## 実機での ADB 公開\n",
-        "以下は実環境用の関数定義です。クラウドの run では接続情報を解決し、この関数を呼び出します。",
-    ]
-    nb["cells"][-1]["source"] = publish_source().splitlines(True)
     import json
 
     dest = directory / (spec["template"] + ".ipynb")

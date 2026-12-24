@@ -22,7 +22,7 @@ AIDP の AI Agent を選んだ場合は、処理を図で追える CANVAS 形式
 
 AI Agent の新規構築は [AIDP 主導の Lakehouse 作成](docs/lakehouse.md)を第一候補にします。BYOL を適用できるか、公開範囲・mTLS・自動拡張・継続費用を許容できるかを確認します。既存 DB は明示選択時の AI 接続・読取まで。SDK 実機の成功と Terraform の試験範囲を明示し、既存スタックは変更しません。自動作成 DB の連動終了に備えて意思決定履歴などの保持要件を記録します。
 
-新規 AI の投入は[外部カタログ経路](docs/catalog-loading.md)を先に提案し、合意した経路を環境設定に残します。Spark 起動前に権限差分をまとめて提示し、別途承認を得ます。
+標準の投入は[OS の資格情報ストアと PAR](docs/gold-transfer.md)です。新規 AI で[外部カタログ経路](docs/catalog-loading.md)を利用する場合は、合意した経路を環境設定に残します。Spark 起動前に権限差分をまとめて提示し、別途承認を得ます。
 
 ## 業務仕様と環境設定を分けて保存する
 
@@ -39,7 +39,7 @@ AI Agent の新規構築は [AIDP 主導の Lakehouse 作成](docs/lakehouse.md)
 
 ## 実機でのデータの流れ
 
-合成案件は AIDP 内で原本を生成します。練習2題では AIDP から Oracle 公式 GitHub の固定 CSV を直接取得し、SHA-256 を確認してから加工します。Gold は Spark JDBC で ADB に直接公開します。APEX では実テーブルを参照します。[接続経路と権限](docs/operations.md)を確認します。
+合成案件は AIDP 内で原本を生成します。練習2題では AIDP から Oracle 公式 GitHub の固定 CSV を直接取得し、SHA-256 を確認してから加工します。ADB が短時間の読取専用 PAR で Gold を取得し、失効確認と照合後に公開します。APEX では実テーブルを参照します。[接続経路と権限](docs/operations.md)を確認します。
 
 ## 練習用デモの受入
 

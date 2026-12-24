@@ -30,19 +30,25 @@ description: チャットや添付メモで受け取った要件から Oracle AI
 3. 選定表から具体的な AIDP または ADB の機能を選び、推奨理由、代替案、画面での違い、追加設定・費用・データ送信先を示す。利用者に採用する案を明示的に確認する。未回答の間は独立した作業を進める。
 4. 提案中の内容と利用者が選んだ方式を案件記録に残す。合意後に AI 部分を実装する。入力範囲、送信先、費用や方式が変わる場合は変更点を再提示する。実環境の作成・削除には後述の承認手順を使う。
 
+## Gold の標準転送
+
+- [転送と復旧](../../../docs/gold-transfer.md)を確認する。公開サンプルまたは承認済みの非機密合成データに限定する。実行前に利用者へ権限、DB への EXECUTE ON DBMS_CLOUD 付与、PAR の対象・期限・履歴のリスクを説明し合意を得る。実行 PC の専用バケット参照・一覧・読取・PAR_MANAGE と、ADB から Object Storage への HTTPS を確認する。権限不足や PAR 禁止時は停止する。
+- AIDP_DEMO と DEMO_VIEWER のパスワードは端末の OS 資格情報ストアで管理する。AIDP Credential Store や平文ファイルは使わない。Notebook に DB 接続情報を渡さない。端末から Gold 1個の ObjectRead PAR を5分間発行し、ADB が直接 COPY_DATA で取り込む。URL をチャット、進捗、ログ、資料に残さない。
+- 成否にかかわらず直ちに失効を試みる。失効・対象・件数・指標を確認するまで公開しない。未失効なら同じ端末・設定の resume を優先し、未確定の COPY を再送しない。専用バケットの削除はデモ削除の承認に従う。
+
 ## AIDP の AI 機能を採用する場合
 
 - 新規 Agent・RAG・ナレッジベースは **1デモ・1スタック・1 ALH** を提案する。「AIDP から Autonomous AI Lakehouse を1台自動作成し、AI 機能、業務データ、Gold、APEX で共用します。業務データは専用スキーマに格納します。追加の ADB は不要です」と伝える。台数を毎回質問しない。Agent なしで AIDP の AI 基盤が必要なら環境 JSON で `"aidp_ai": true` を指定する。機能選定、データ設計、実際の作成は別々に承認を得る。
 - 契約、既存 DB、独立した保持、分離・性能・可用性、本番再現などの制約がある場合だけ2台を比較する。1台で成立しない理由、利点、追加料金、ネットワーク、運用負荷、削除・保持への影響を説明する。明示承認前に追加しない。自動 ALH は有料で、バックアップを含め1台分だけ計上する。Embedding・Rerank も確認する。
-- 新規 AI の Gold 投入は[外部カタログ手順](../../../docs/catalog-loading.md)を読む。実績のある外部カタログ方式を第一候補とし、`inspect-catalog` で同じ ALH の自動カタログを確認する。安全に再利用できなければ専用ユーザーと専用カタログを提案する。合意した経路を明示設定し、既存 JDBC 案件は変更しない。
-- Spark 起動前に `catalog-setup` で成功構成との差分・SQL を一括提示。DWROLE と共有 DATA_PUMP_DIR の影響を説明し、承認された差分だけを適用する。最小権限の段階調査は明示依頼時のみ。ログイン不可の所有者、投入、APEX、Agent の主体を分ける。ADMIN・管理領域への業務表作成は禁止。
-- 1ジョブで既知行・追記・再読取・SKIP を試す。専用 Spark は成功・失敗時に STOPPED を確認し、SQLcl 照合後に DB で公開する。失敗時は再起動前に `load-history` と権限を確認する。診断用 PAR は通常処理に使わず、停止中に発行と即時失効を別承認する。失効未確認は `recover-copy` を優先する。
+- 同じ ALH の自動カタログを `inspect-catalog` で確認する。Gold の投入は標準 PAR を使う。利用者が[外部カタログ手順](../../../docs/catalog-loading.md)を選んだ場合だけ経路を明示し、次の準備と試験を行う。旧 JDBC 設定や処理中のジョブは自動移行しない。
+  - Spark 起動前に `catalog-setup` で成功構成との差分・SQL を一括提示。DWROLE と共有 DATA_PUMP_DIR の影響を説明し、承認された差分だけを適用する。ログイン不可の所有者、投入、APEX、Agent の主体を分ける。ADMIN・管理領域への業務表作成は禁止。
+  - 1ジョブで既知行・追記・再読取・SKIP を試す。専用 Spark は成功・失敗時に STOPPED を確認し、SQLcl 照合後に DB で公開する。失敗時は再起動前に `load-history` と権限を確認する。診断用 PAR は停止中に別承認し、失効未確認は `recover-copy` を優先する。
 - 削除前に[保持方針](../../../docs/lakehouse.md#復旧と削除)を確認する。全削除、切離し保持、退避後削除、環境維持と Compute 停止から実現可能なものだけ提示する。保持対象があれば事前整理・Destroy を停止する。AI 無効化と本体削除を区別する。共用 ALH を含む全削除の選択時のみ `alh_retention` を `delete` にし、削除計画を提示して別途承認を得る。
 
 - [Lakehouse の方式と復旧](../../../docs/lakehouse.md)を最初に確認する。新規は `aidp_new` を推奨し、AIDP が Lakehouse を作る。通常の非 AI は OLTP 20 GB のまま。事前作成 DW 1 TB は明示選択のみ。既存 DB は `existing` を明示し、AI 接続・読取まで。スキーマ、公開、APEX 配備の権限は含めない。既存スタックを移行しない。
 - スタック・基盤の各承認前に、方式、実際の管理主体、ADMIN の扱い、既定 Master Catalog Compute 最低230 AIDP Units/時、DW 2 ECPU・1 TB、CPU 自動拡張、BYOL 適用可否とライセンス込みとの差、公開範囲・ACL・mTLS、Spark・AI Compute、Generative AI 推論費用、連動削除を説明する。BYOL と公開範囲の許可がなければ作成しない。
 - `inspect-ai` で AIDP・Workspace・作成と有効化の両作業要求・AI 状態・DB の6項目を照合する。途中ログだけで失敗扱いしない。DB 所有不明・条件差異・最終失敗・tainted なら停止。再 Apply、置換、untaint、State 編集、ACL 緩和、SDK への自動切替は禁止。SDK 成功と Terraform 実機検証を区別する。
-- `verify-db` で端末の SINGLE Wallet、Python・SQLcl、APEX 権限と管理画面の結果を分ける。Spark の外部カタログと直接 JDBC は別試験。端末の Wallet やパスを送らない。実ワーカーでの検証前に公開しない。新規 AI の `run` は追加実行の承認を得てからコードを指定する。削除前に DB・APEX・意思決定履歴の退避と保持対象、切離し要否を確認する。
+- `verify-db` で端末の SINGLE Wallet、Python・SQLcl、APEX 権限と管理画面の結果を分ける。外部カタログの実機確認と標準 PAR 方式の確認は分ける。端末の Wallet やパスを送らない。実ワーカーでの検証前に公開しない。新規 AI の `run` は追加実行の承認を得てからコードを指定する。削除前に DB・APEX・意思決定履歴の退避と保持対象、切離し要否を確認する。
 
 ## AIDP AI Agent を採用する場合
 
@@ -59,9 +65,9 @@ description: チャットや添付メモで受け取った要件から Oracle AI
 
 ## クラウドでのデータ処理
 
-練習では AIDP Notebook から raw.githubusercontent.com へ HTTPS で接続し、Oracle 公式 CSV を直接取得する。`pipeline/sources.json` の固定版と SHA-256 を検証し、原本と Bronze・Silver・Gold を専用バケットに保存する。Gold は Spark JDBC で ADB へ直接書き込む。件数と指標を照合し、0件でも実テーブルと受領記録を一括更新する。失敗時も PC 中継は行わない。
+練習では AIDP Notebook から raw.githubusercontent.com へ HTTPS で接続し、Oracle 公式 CSV を直接取得する。`pipeline/sources.json` の固定版と SHA-256 を検証し、原本と Bronze・Silver・Gold を専用バケットに保存する。標準では Gold の集計・明細・確認行を Parquet 1個にまとめる。件数と指標を照合し、0件でも実テーブルと受領記録を一括更新する。失敗時も PC 中継は行わない。
 
-原本バケットへの読書きを確認する。JDBC 選択時に限り Credential Store と Driver・Worker の JDBC / TLS 証跡を要求する。手動操作が必要なら「⚠ 手動操作が必要です。構築を一時停止しています」と明示し、完了工程・操作対象・手順・再開方法を示す。再開時に結果を照合する。ローカル検証と実機結果を区別する。
+原本バケットへの読書きを確認する。手動操作が必要なら「⚠ 手動操作が必要です。構築を一時停止しています」と明示し、完了工程・操作対象・手順・再開方法を示す。再開時に結果を照合する。ローカル検証と実機結果を区別する。
 
 ## APEX 画面の新規作成・変更
 

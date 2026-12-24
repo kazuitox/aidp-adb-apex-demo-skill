@@ -274,23 +274,62 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(remove.call_count, 2)
         self.assertEqual(self.events.count("DESTROY"), 1)
 
+    def test_standard_run_uses_par_after_notebook(self):
+        self.setup_demo()
+        self.tf["outputs"]["apex_url"]["value"] = "https://example.org/ords"
+        self.db.get_autonomous_database.return_value.data.compute_count = 2
+        self.db.get_autonomous_database.return_value.data.data_storage_size_in_gbs = 20
+        self.db.get_autonomous_database.return_value.data.connection_strings = Item(
+            profiles=[Item(value="demo-low", tls_authentication="SERVER", consumer_group="LOW")])
+        self.enter(patch("pipeline.cloud.clients", return_value=(self.db, object())))
+        wb = self.enter(patch("pipeline.cloud.Workbench")).return_value
+        self.enter(patch("pipeline.passwords.prepare", return_value=["loader-secret", "viewer-secret"]))
+        self.enter(patch("pipeline.practice.Practice.prepare_database", return_value=("26.2", 1)))
+        self.enter(patch("pipeline.cloud.execute_notebook", side_effect=lambda *_: self.events.append("job") or "id"))
+        transfer = self.enter(patch("pipeline.gold_transfer.transfer", side_effect=lambda *_: self.events.append("copy")))
+        self.enter(patch("pipeline.practice.Practice.deploy", return_value=1))
+        self.enter(patch("pipeline.practice.Practice.verify_database", return_value={}))
+        self.enter(patch("pipeline.practice.Practice.verify_screen"))
+        self.enter(patch("pipeline.cloud.write_slides", return_value="slides"))
+        result = self.cli("run")
+        self.assertEqual(result["transfer"], "PAR / COPY_DATA")
+        self.assertEqual(self.events[-2:], ["job", "copy"])
+        self.assertEqual(transfer.call_args.args[2], "loader-secret")
+        wb.select.assert_not_called()
+        nb = (self.progress.parent / "renewal.ipynb").read_text()
+        for marker in ("demo-low", "loader-secret", "viewer-secret", "aidputils", "jdbc"):
+            self.assertNotIn(marker, nb)
+        self.assertIn("stage_gold_parquet", nb)
+        self.assertNotIn("loader-secret", self.progress.read_text())
+
+    def test_pending_gold_blocks_destroy_and_run(self):
+        self.setup_demo()
+        state = read(self.progress)
+        state["gold_par"] = {"pending": True}
+        self.progress.write_text(json.dumps(state))
+        for action in ("run", "destroy-plan", "destroy", "probe-copy"):
+            with self.assertRaisesRegex(ValueError, "Gold PAR"):
+                self.cli(action)
+        self.assertTrue(self.cli("status")["gold_par"]["pending"])
+
     def test_run_resume_reuses_credentials(self):
         self.setup_demo()
         self.db.get_autonomous_database.return_value.data.connection_strings = Item(
             profiles=[Item(value="demo-low", tls_authentication="SERVER", consumer_group="LOW")])
         self.enter(patch("pipeline.cloud.clients", return_value=(self.db, object())))
         wb = self.enter(patch("pipeline.cloud.Workbench")).return_value
-        wb.select.side_effect = [None, {"key": "loader"}]
-        wb.prepare.side_effect = RuntimeError("stop after credential")
+        execute = self.enter(patch("pipeline.cloud.execute_notebook", side_effect=[RuntimeError("stop after credential"), RuntimeError("unexpected retry")]))
         store = self.enter(patch("pipeline.passwords.backend")).return_value
         items = {}
         store.get_password.side_effect = lambda name, user: items.get((name, user))
         store.set_password.side_effect = lambda name, user, value: items.__setitem__((name, user), value)
         prepare = self.enter(patch("pipeline.practice.Practice.prepare_database", return_value=("26.2", 1)))
-        with self.assertRaisesRegex(SystemExit, "Credential Store"):
-            self.cli("run")
         with self.assertRaisesRegex(SystemExit, "stop after credential"):
+            self.cli("run")
+        with self.assertRaisesRegex(SystemExit, "前回の失敗原因"):
             self.cli("resume")
+        wb.select.assert_not_called()
+        execute.assert_called_once()
         expected = ("test-only-ADMIN-value", *items.values())
         self.assertEqual(len(items), 2)
         self.assertEqual([call.args[1:] for call in prepare.call_args_list], [expected, expected])
